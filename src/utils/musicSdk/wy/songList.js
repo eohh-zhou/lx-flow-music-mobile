@@ -4,6 +4,7 @@ import { formatPlayTime, sizeFormate, dateFormat, formatPlayCount } from '../../
 import musicDetailApi from './musicDetail'
 import { eapiRequest } from './utils/index'
 import { formatSingerName } from '../utils'
+import settingState from '@/store/setting/state'
 
 export default {
   _requestObj_tags: null,
@@ -63,22 +64,28 @@ export default {
 
     const { id, cookie } = await this.getListId(rawId)
     if (cookie) this.cookie = cookie
+    const effectiveCookie =
+      cookie ||
+      (this.cookie && this.cookie !== 'MUSIC_U=' ? this.cookie : '') ||
+      settingState.setting['common.wy_cookie'] ||
+      'MUSIC_U='
+    const csrfToken = (effectiveCookie.match(/(?:^|;\s*)__?csrf=([^;\s]+)/) || [])[1] || ''
 
     // 将 linuxapi 调用替换为 weapi 调用
     const requestObj_listDetail = httpFetch('https://music.163.com/weapi/v3/playlist/detail', {
       method: 'post',
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36 Edg/108.0.1462.54',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         origin: 'https://music.163.com',
-        Referer: 'https://music.163.com',
-        cookie: this.cookie,
+        Referer: 'https://music.163.com/',
+        cookie: effectiveCookie,
       },
       form: weapi({
         id,
         n: this.limit_song,
         s: 8,
-        csrf_token: '',
+        csrf_token: csrfToken,
       }),
     })
 
@@ -138,7 +145,7 @@ export default {
       info: {
         play_count: formatPlayCount(body.playlist.playCount),
         name: body.playlist.name,
-        img: body.playlist.coverImgUrl,
+        img: (list?.[0]?.img) || body.playlist.coverImgUrl,
         desc: body.playlist.description,
         author: body.playlist.creator.nickname,
         userId: body.playlist.userId,

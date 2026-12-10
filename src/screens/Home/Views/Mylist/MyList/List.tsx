@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   View,
   TouchableOpacity,
@@ -9,13 +9,15 @@ import {
 } from 'react-native'
 
 import { Icon } from '@/components/common/Icon'
+import Image from '@/components/common/Image'
 
 import { useTheme } from '@/store/theme/hook'
 import { useActiveListId, useListFetching, useMyList } from '@/store/list/hook'
 import { createStyle } from '@/utils/tools'
 import { LIST_SCROLL_POSITION_KEY } from '@/config/constant'
 import { getListPosition, saveListPosition } from '@/utils/data'
-import { setActiveList } from '@/core/list'
+import { getListMusics, setActiveList } from '@/core/list'
+import { pickFirstTrackCover } from '@/utils/accountPlaylists'
 import Text from '@/components/common/Text'
 import { type Position } from './ListMenu'
 import { scaleSizeH } from '@/utils/pixelRatio'
@@ -23,19 +25,23 @@ import Loading from '@/components/common/Loading'
 
 type FlatListType = FlatListProps<LX.List.MyListInfo>
 
-const ITEM_HEIGHT = scaleSizeH(40)
+const ITEM_HEIGHT = scaleSizeH(56)
 
 const ListItem = memo(
   ({
     item,
     index,
     activeId,
+    cover,
+    count,
     onPress,
     onShowMenu,
   }: {
     onPress: (item: LX.List.MyListInfo) => void
     index: number
     activeId: string
+    cover?: string
+    count?: number
     item: LX.List.MyListInfo
     onShowMenu: (
       item: LX.List.MyListInfo,
@@ -52,7 +58,6 @@ const ListItem = memo(
     const handleShowMenu = () => {
       if (moreButtonRef.current?.measure) {
         moreButtonRef.current.measure((fx, fy, width, height, px, py) => {
-          // console.log(fx, fy, width, height, px, py)
           onShowMenu(item, index, {
             x: Math.ceil(px),
             y: Math.ceil(py),
@@ -68,39 +73,56 @@ const ListItem = memo(
     }
 
     return (
-      <View style={{ ...styles.listItem, height: ITEM_HEIGHT }}>
-        {active ? (
-          <Icon
-            style={styles.listActiveIcon}
-            name="chevron-right"
-            size={12}
-            color={theme['c-primary-font']}
-          />
-        ) : null}
-        {fetching ? (
-          <Loading
-            color={active ? theme['c-primary-font'] : theme['c-font']}
-            style={styles.loading}
-          />
-        ) : null}
+      <View
+        style={{
+          ...styles.listItem,
+          height: ITEM_HEIGHT,
+          backgroundColor: active ? theme['c-primary-background-active'] : 'transparent',
+        }}
+      >
         <TouchableOpacity style={styles.listName} onPress={handlePress}>
-          <Text numberOfLines={1} color={active ? theme['c-primary-font'] : theme['c-font']}>
-            {item.name}
-          </Text>
+          <View style={styles.coverWrap}>
+            <Image url={cover} style={styles.cover} />
+          </View>
+          <View style={styles.textWrap}>
+            <View style={styles.titleRow}>
+              {fetching ? (
+                <Loading
+                  color={active ? theme['c-primary-font'] : theme['c-font']}
+                  style={styles.loading}
+                />
+              ) : null}
+              <Text
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontWeight: active ? '700' : '500' }}
+                color={active ? theme['c-primary-font'] : theme['c-font']}
+              >
+                {item.name}
+              </Text>
+            </View>
+            {count != null ? (
+              <Text size={11} numberOfLines={1} color={theme['c-450']}>
+                {count} 首歌曲
+              </Text>
+            ) : null}
+          </View>
         </TouchableOpacity>
         <TouchableOpacity onPress={handleShowMenu} ref={moreButtonRef} style={styles.listMoreBtn}>
-          <Icon name="dots-vertical" color={theme['c-350']} size={12} />
+          <Icon name="dots-vertical" color={theme['c-350']} size={14} />
         </TouchableOpacity>
       </View>
     )
   },
   (prevProps, nextProps) => {
+    const prevActive = prevProps.activeId == prevProps.item.id
+    const nextActive = nextProps.activeId == nextProps.item.id
     return !!(
       prevProps.item === nextProps.item &&
       prevProps.index === nextProps.index &&
       prevProps.item.name == nextProps.item.name &&
-      prevProps.activeId != nextProps.item.id &&
-      nextProps.activeId != nextProps.item.id
+      prevProps.cover === nextProps.cover &&
+      prevProps.count === nextProps.count &&
+      prevActive === nextActive
     )
   }
 )
@@ -113,9 +135,42 @@ export default ({
   const flatListRef = useRef<FlatList>(null)
   const allList = useMyList()
   const activeListId = useActiveListId()
+  const [covers, setCovers] = useState<Record<string, string>>({})
+  const [counts, setCounts] = useState<Record<string, number>>({})
+  const reqIdRef = useRef(0)
+
+  const refreshMeta = useCallback(async () => {
+    const seq = ++reqIdRef.current
+    try {
+      const musicLists = await Promise.all(allList.map((list) => getListMusics(list.id)))
+      if (seq !== reqIdRef.current) return
+      setCovers(
+        Object.fromEntries(
+          allList.map((list, idx) => [
+            list.id,
+            pickFirstTrackCover(musicLists[idx] as unknown as Array<Record<string, any>>),
+          ])
+        )
+      )
+      setCounts(Object.fromEntries(allList.map((list, idx) => [list.id, musicLists[idx].length])))
+    } catch {
+      // Ignore transient read errors
+    }
+  }, [allList])
+
+  useEffect(() => {
+    const update = () => {
+      void refreshMeta()
+    }
+    update()
+    global.app_event.on('myListMusicUpdate', update)
+    return () => {
+      reqIdRef.current += 1
+      global.app_event.off('myListMusicUpdate', update)
+    }
+  }, [refreshMeta])
 
   const handleToggleList = (item: LX.List.MyListInfo) => {
-    // setVisiblePanel(false)
     global.app_event.changeLoveListVisible(false)
     requestAnimationFrame(() => {
       setActiveList(item.id)
@@ -142,6 +197,8 @@ export default ({
       item={item}
       index={index}
       activeId={activeListId}
+      cover={covers[item.id]}
+      count={counts[item.id]}
       onPress={handleToggleList}
       onShowMenu={showMenu}
     />
@@ -157,14 +214,13 @@ export default ({
       onScroll={handleScroll}
       style={styles.container}
       data={allList}
+      extraData={{ activeListId, covers, counts }}
       maxToRenderPerBatch={9}
-      // updateCellsBatchingPeriod={80}
       windowSize={9}
       removeClippedSubviews={true}
       initialNumToRender={18}
       renderItem={renderItem}
       keyExtractor={getkey}
-      // extraData={activeIndex}
       getItemLayout={getItemLayout}
     />
   )
@@ -175,50 +231,46 @@ const styles = createStyle({
     flexShrink: 1,
     flexGrow: 0,
   },
-  // listContainer: {
-  //   // borderBottomWidth: BorderWidths.normal2,
-  // },
-
   listItem: {
     height: 'auto',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingRight: 5,
-    paddingLeft: 5,
-    // borderBottomWidth: BorderWidths.normal,
+    paddingRight: 4,
+    paddingLeft: 10,
   },
-  listActiveIcon: {
-    // width: 18,
-    marginLeft: 3,
-    // paddingRight: 5,
-    textAlign: 'center',
+  coverWrap: {
+    marginRight: 10,
+  },
+  cover: {
+    width: 38,
+    height: 38,
+    borderRadius: 8,
+  },
+  textWrap: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+    gap: 2,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   loading: {
-    marginLeft: 5,
+    marginRight: 2,
   },
   listName: {
     height: '100%',
-    // height: 46,
-    // paddingTop: 12,
-    // paddingBottom: 12,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
     flexGrow: 1,
     flexShrink: 1,
-    paddingLeft: 5,
-    // backgroundColor: 'rgba(0,0,0,0.1)',
   },
-  // listNameText: {
-  //   // height: 46,
-  //   fontSize: 14,
-  // },
   listMoreBtn: {
     height: '100%',
-    width: 36,
-    // height: 46,
-    // paddingTop: 12,
-    // paddingBottom: 12,
+    width: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    // backgroundColor: 'rgba(0,0,0,0.1)',
   },
 })

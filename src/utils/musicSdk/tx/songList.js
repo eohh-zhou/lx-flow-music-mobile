@@ -2,6 +2,8 @@ import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, dateFormat, formatPlayCount } from '../../index'
 import { formatSingerName } from '../utils'
 import { getBatchMusicQualityInfo } from './quality_detail'
+import settingState from '@/store/setting/state'
+import { fetchQQAccountPlaylistDetail } from '@/utils/accountPlaylists'
 
 export default {
   _requestObj_tags: null,
@@ -208,6 +210,12 @@ export default {
   },
   // 获取歌曲列表内的音乐
   async getListDetail(id, tryNum = 0) {
+    if (String(id).startsWith('qqaccount_')) {
+      return fetchQQAccountPlaylistDetail(
+        String(id).slice('qqaccount_'.length),
+        settingState.setting['common.tx_cookie'] || ''
+      )
+    }
     if (tryNum > 2) return Promise.reject(new Error('try max num'))
 
     id = await this.getListId(id)

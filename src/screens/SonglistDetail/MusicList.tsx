@@ -78,7 +78,7 @@ export default forwardRef<MusicListType, MusicListProps>(({componentId, isCreato
           name: (info.name || detail.name) ?? '',
           desc: detail.desc || info.desc || '',
           playCount: info.play_count ?? detail.play_count ?? '',
-          imgUrl: info.img ?? detail.img,
+          imgUrl: detail.img || info.img,
           userId: info.userId || detail.userId,
           total: listDetailInfo.total,
         })
