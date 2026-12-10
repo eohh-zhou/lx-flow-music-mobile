@@ -1,0 +1,130 @@
+name: Release LX Flow Music Mobile
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and publish, for example v0.5.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  android-release:
+    name: Build & Release Android APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Verify release tag matches package.json and publish/version.json
+        shell: bash
+        run: |
+          RELEASE_TAG="${{ inputs.tag || github.ref_name }}"
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          PUBLISHED_VERSION="$(node -p "require('./publish/version.json').version")"
+          if [ "v${PACKAGE_VERSION}" != "${RELEASE_TAG}" ]; then
+            echo "Tag ${RELEASE_TAG} does not match package.json version ${PACKAGE_VERSION}" >&2
+            exit 1
+          fi
+          if [ "${PUBLISHED_VERSION}" != "${PACKAGE_VERSION}" ]; then
+            echo "publish/version.json version ${PUBLISHED_VERSION} does not match package.json version ${PACKAGE_VERSION}" >&2
+            exit 1
+          fi
+          echo "PACKAGE_VERSION=${PACKAGE_VERSION}" >> "${GITHUB_ENV}"
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "${GITHUB_ENV}"
+
+      - name: Setup build environment
+        uses: ./.github/actions/setup
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Ensure Android SDK, NDK and CMake components
+        shell: bash
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - name: Build signed release APKs
+        env:
+          MYAPP_KEYSTORE_BASE64: ${{ secrets.MYAPP_KEYSTORE_BASE64 }}
+          MYAPP_UPLOAD_STORE_FILE: ${{ secrets.MYAPP_UPLOAD_STORE_FILE }}
+          MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.MYAPP_UPLOAD_KEY_ALIAS }}
+          MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.MYAPP_UPLOAD_STORE_PASSWORD }}
+          MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.MYAPP_UPLOAD_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for var in MYAPP_KEYSTORE_BASE64 MYAPP_UPLOAD_STORE_FILE MYAPP_UPLOAD_KEY_ALIAS MYAPP_UPLOAD_STORE_PASSWORD MYAPP_UPLOAD_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing required release signing secret: ${var}" >&2
+              exit 1
+            fi
+          done
+
+          KEYSTORE_PATH="android/app/${MYAPP_UPLOAD_STORE_FILE}"
+          cleanup() {
+            rm -f "${KEYSTORE_PATH}"
+          }
+          trap cleanup EXIT
+
+          printf '%s' "${MYAPP_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+          cd android
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+          ./gradlew assembleRelease \
+            -PFLOW_RELEASE_SIGNING=true \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64,x86 \
+            -PMYAPP_UPLOAD_STORE_FILE="${MYAPP_UPLOAD_STORE_FILE}" \
+            -PMYAPP_UPLOAD_KEY_ALIAS="${MYAPP_UPLOAD_KEY_ALIAS}" \
+            -PMYAPP_UPLOAD_STORE_PASSWORD="${MYAPP_UPLOAD_STORE_PASSWORD}" \
+            -PMYAPP_UPLOAD_KEY_PASSWORD="${MYAPP_UPLOAD_KEY_PASSWORD}" \
+            --no-daemon
+
+      - name: Generate SHA-256 checksums and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR="android/app/build/outputs/apk/release"
+          (cd "${APK_DIR}" && sha256sum lx-flow-music-mobile-v${PACKAGE_VERSION}-*.apk > SHA256SUMS.txt)
+          cat publish/changeLog.md > RELEASE_NOTES.md
+          printf '\n### APK 架构说明\n\n' >> RELEASE_NOTES.md
+          printf -- '- `arm64-v8a`：绝大多数现代安卓手机（推荐）\n' >> RELEASE_NOTES.md
+          printf -- '- `armeabi-v7a`：较老的 32 位 ARM 安卓设备\n' >> RELEASE_NOTES.md
+          printf -- '- `x86_64` / `x86`：安卓模拟器或 x86 平板\n' >> RELEASE_NOTES.md
+          printf -- '- `universal`：包含全部架构的通用包\n' >> RELEASE_NOTES.md
+          printf '\n### SHA-256 校验\n\n```text\n' >> RELEASE_NOTES.md
+          cat "${APK_DIR}/SHA256SUMS.txt" >> RELEASE_NOTES.md
+          printf '```\n' >> RELEASE_NOTES.md
+
+      - name: Upload workflow artifacts
+        uses: ./.github/actions/upload-artifact
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: LX Flow Music Mobile ${{ env.RELEASE_TAG }}
+          body_path: RELEASE_NOTES.md
+          make_latest: 'true'
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            android/app/build/outputs/apk/release/lx-flow-music-mobile-v${{ env.PACKAGE_VERSION }}-arm64-v8a.apk
+            android/app/build/outputs/apk/release/lx-flow-music-mobile-v${{ env.PACKAGE_VERSION }}-armeabi-v7a.apk
+            android/app/build/outputs/apk/release/lx-flow-music-mobile-v${{ env.PACKAGE_VERSION }}-x86_64.apk
+            android/app/build/outputs/apk/release/lx-flow-music-mobile-v${{ env.PACKAGE_VERSION }}-x86.apk
+            android/app/build/outputs/apk/release/lx-flow-music-mobile-v${{ env.PACKAGE_VERSION }}-universal.apk
+            android/app/build/outputs/apk/release/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

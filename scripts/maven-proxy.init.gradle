@@ -1,0 +1,19 @@
+// Optional local transport for machines whose Java TLS cannot use the system
+// proxy. Run scripts/maven-proxy.py first. Normal builds do not need this file.
+def redirect = { repository ->
+  if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+    def url = repository.url.toString()
+    if (url.startsWith('https://')) {
+      repository.url = uri('http://127.0.0.1:8876/' + url.substring(8))
+      repository.allowInsecureProtocol = true
+    }
+  }
+}
+gradle.beforeSettings { settings ->
+  settings.pluginManagement.repositories.all(redirect)
+  settings.dependencyResolutionManagement.repositories.all(redirect)
+}
+gradle.beforeProject { project ->
+  project.repositories.all(redirect)
+  project.buildscript.repositories.all(redirect)
+}

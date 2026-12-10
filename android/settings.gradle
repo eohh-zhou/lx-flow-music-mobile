@@ -1,0 +1,16 @@
+rootProject.name = 'LXFlowMusicMobile'
+// All native libraries run under the root AGP. Some older packages still ask
+// for AGP 4.x/7.x on their buildscript classpath; keep one compatible version.
+gradle.beforeProject { project ->
+    project.buildscript.repositories { google(); mavenCentral() }
+    project.buildscript.configurations.configureEach {
+        resolutionStrategy.eachDependency { dependency ->
+            if (dependency.requested.group == 'com.android.tools.build' && dependency.requested.name == 'gradle') {
+                dependency.useVersion('8.6.1')
+            }
+        }
+    }
+}
+apply from: file("../node_modules/@react-native-community/cli-platform-android/native_modules.gradle"); applyNativeModulesSettingsGradle(settings)
+include ':app'
+includeBuild('../node_modules/@react-native/gradle-plugin')
