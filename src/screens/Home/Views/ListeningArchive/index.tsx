@@ -270,7 +270,7 @@ const styles = StyleSheet.create({
   },
   segBtn: {
     flex: 1,
-    height: 32,
+    minHeight: 38,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',

@@ -157,6 +157,12 @@ test('Android native module and QQLoginModal keep safe raw cookie contract and a
   assert.match(modalSrc, /originWhitelist=\{\['\*'\]\}/)
   assert.match(modalSrc, /onShouldStartLoadWithRequest=\{handleShouldStartLoad\}/)
   assert.match(modalSrc, /onHide=\{handleModalHide\}/)
+  assert.match(modalSrc, /statusBarTranslucent=\{false\}/)
+  assert.match(modalSrc, /em_bas_login_hl_web_pw_login/)
   assert.match(modalSrc, /setInterval\(/)
   assert.match(modalSrc, /getWebViewCookies\(/)
+
+  const commonModalSrc = fs.readFileSync(path.join(mobileRoot, 'src/components/common/Modal.tsx'), 'utf8')
+  assert.match(commonModalSrc, /\{bgHide \? \(/)
+  assert.match(commonModalSrc, /StatusBar\.currentHeight/)
 })

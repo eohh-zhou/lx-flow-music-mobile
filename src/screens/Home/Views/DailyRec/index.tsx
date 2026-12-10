@@ -507,7 +507,7 @@ const styles = createStyle({
   },
   platformBtn: {
     flex: 1,
-    height: 32,
+    minHeight: 38,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
@@ -518,10 +518,12 @@ const styles = createStyle({
     justifyContent: 'space-between',
   },
   subChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
   },
   unauthWrap: {
     flex: 1,
@@ -569,16 +571,19 @@ const styles = createStyle({
     borderWidth: StyleSheet.hairlineWidth,
   },
   loginPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 12,
+    justifyContent: 'center',
   },
   playAllBtn: {
+    minHeight: 34,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: 12,
   },
   qqRow: {
@@ -614,8 +619,8 @@ const styles = createStyle({
     justifyContent: 'center',
   },
   qqIconBtn: {
-    width: 34,
-    height: 40,
+    width: 40,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },

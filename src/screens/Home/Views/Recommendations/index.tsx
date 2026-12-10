@@ -979,8 +979,8 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   iconAction: {
-    width: 34,
-    height: 40,
+    width: 40,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1012,11 +1012,12 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   undoBtn: {
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   modalBackdrop: {
     flex: 1,
@@ -1061,8 +1062,10 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   modalBtn: {
-    paddingHorizontal: 14,
+    minHeight: 40,
+    paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 12,
+    justifyContent: 'center',
   },
 })

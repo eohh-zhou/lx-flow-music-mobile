@@ -322,10 +322,12 @@ const localStyles = StyleSheet.create({
     gap: 6,
   },
   sortChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
   },
   trackRow: {
     flexDirection: 'row',
@@ -361,7 +363,7 @@ const localStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconBtn: {
-    width: 34,
+    width: 40,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',

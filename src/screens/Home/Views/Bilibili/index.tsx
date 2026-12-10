@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
   },
   goBtn: {
     paddingHorizontal: 14,
-    height: 34,
+    minHeight: 38,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
@@ -308,10 +308,11 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   pillBtn: {
+    minHeight: 34,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 12,
   },
@@ -348,7 +349,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconBtn: {
-    width: 36,
+    width: 40,
     height: 42,
     alignItems: 'center',
     justifyContent: 'center',

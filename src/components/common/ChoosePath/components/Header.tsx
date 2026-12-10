@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef } from 'react'
-import { View, TouchableOpacity } from 'react-native'
+import { View, StatusBar, TouchableOpacity } from 'react-native'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import { createStyle } from '@/utils/tools'
@@ -27,7 +27,7 @@ export default memo(
     const newFolderTypeRef = useRef<NewFolderType>(null)
     const openDirModalTypeRef = useRef<OpenDirModalType>(null)
     const storagePathsRef = useRef<string[]>([])
-    const statusBarHeight = useStatusbarHeight()
+    const statusBarHeight = Math.max(useStatusbarHeight(), StatusBar.currentHeight ?? 0)
 
     const checkExternalStoragePath = useCallback(() => {
       storagePathsRef.current = []
@@ -132,11 +132,11 @@ const styles = createStyle({
     // backgroundColor: 'rgba(0,0,0,0.2)',
   },
   actionBtn: {
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 6,
-    paddingRight: 6,
-    marginLeft: 10,
+    minWidth: 42,
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 6,
   },
   newFolderContent: {
     flexShrink: 1,

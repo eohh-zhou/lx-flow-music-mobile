@@ -65,7 +65,7 @@ export default memo(() => {
         placeholder="可点击下方按钮一键登录，或手动粘贴 Cookie"
       />
       <View style={styles.btnContainer}>
-        <Button onPress={handleShowLogin}>{isLoggedIn ? '重新登录' : 'QQ / 微信登录'}</Button>
+        <Button onPress={handleShowLogin}>{isLoggedIn ? '重新登录' : 'QQ 账密登录'}</Button>
         {isLoggedIn ? <Button onPress={handleLogout}>退出账号</Button> : null}
       </View>
     </View>

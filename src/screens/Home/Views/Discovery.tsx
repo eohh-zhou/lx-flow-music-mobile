@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     minHeight: 40,
     marginBottom: 6,
   },
-  more: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  more: { minHeight: 40, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 2 },
   recentScroll: {
     paddingHorizontal: 20,
     gap: 10,
@@ -463,8 +463,8 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   recQueueBtn: {
-    width: 34,
-    height: 36,
+    width: 40,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -477,7 +477,7 @@ const styles = StyleSheet.create({
   },
   recFooterBtn: {
     flex: 1,
-    height: 36,
+    minHeight: 40,
     borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -498,8 +498,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   genPill: {
-    paddingHorizontal: 12,
-    height: 34,
+    paddingHorizontal: 14,
+    minHeight: 38,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',

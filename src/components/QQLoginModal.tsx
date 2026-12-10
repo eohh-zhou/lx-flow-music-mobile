@@ -4,7 +4,6 @@ import Modal, { type ModalType } from '@/components/common/Modal'
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
 import CookieManager from '@react-native-cookies/cookies'
 import { useFlowColors } from '@/theme/flow'
-import { useStatusbarHeight } from '@/store/common/hook'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import { toast } from '@/utils/tools'
@@ -27,22 +26,18 @@ export interface QQLoginModalType {
 }
 
 const POLL_INTERVAL_MS = 1200
+const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 }
 
 const MODE_TABS: Array<{ id: QQLoginMode; label: string; tip: string }> = [
   {
     id: 'qq',
-    label: 'QQ 登录',
-    tip: '支持切换到「账密登录」输入 QQ 号密码，或扫码授权，登录后自动保存',
-  },
-  {
-    id: 'wechat',
-    label: '微信扫码',
-    tip: '请使用微信扫一扫授权登录（可用另一台设备扫描），扫码后自动保存',
+    label: 'QQ 账密登录',
+    tip: '输入 QQ 号与密码，勾选底部协议后点击登录，登录成功会自动保存',
   },
   {
     id: 'web',
-    label: '官网完整版',
-    tip: '完整版 QQ 音乐网页，支持双指缩放，登录完成后将自动检测并保存',
+    label: 'QQ 音乐官网',
+    tip: '完整版网页兜底（支持双指缩放）；如用微信账号也可在电脑端复制 Cookie 粘贴',
   },
 ]
 
@@ -61,16 +56,64 @@ const DOC_COOKIE_BRIDGE_JS = `
 })();
 `
 
-const MOBILE_VIEWPORT_PATCH_JS = `
+// On single-phone usage, graph.qq.com/connect/ opens on the QR scan view by default.
+// Automatically click the official "账密登录" switcher once so the user lands directly
+// on the QQ number + password form, and enlarge tap targets for mobile fingers.
+const QQ_AUTO_PASSWORD_LOGIN_JS = `
 (function() {
   try {
-    var existing = document.querySelector('meta[name="viewport"]');
-    if (!existing) {
-      var meta = document.createElement('meta');
-      meta.name = 'viewport';
-      meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes';
-      (document.head || document.documentElement).appendChild(meta);
+    if (location.hostname !== 'graph.qq.com') return true;
+
+    if (!document.getElementById('__lx_qq_mobile_style')) {
+      var style = document.createElement('style');
+      style.id = '__lx_qq_mobile_style';
+      style.textContent = [
+        'html, body { max-width: 100vw !important; overflow-x: hidden !important; }',
+        'button[dt-eid="em_bas_login_hl_web_password_submit"] { min-height: 44px !important; font-size: 16px !important; }',
+        'button.login-mode-switcher__item { min-height: 40px !important; padding: 8px 12px !important; font-size: 14px !important; }',
+        'label.password-login-panel__agreement { min-height: 44px !important; display: inline-flex !important; align-items: center !important; padding: 6px 4px !important; }',
+        'input.q-checkbox__input { width: 20px !important; height: 20px !important; }'
+      ].join('\\n');
+      (document.head || document.documentElement).appendChild(style);
     }
+
+    if (window.__lxAutoSwitchedQQPwd) return true;
+
+    var attempts = 0;
+    function trySwitchToPassword() {
+      if (window.__lxAutoSwitchedQQPwd) return;
+      attempts += 1;
+
+      var pwdInput = document.querySelector('input[type="password"], input[placeholder*="密码"]');
+      if (pwdInput && pwdInput.offsetParent !== null) {
+        window.__lxAutoSwitchedQQPwd = true;
+        return;
+      }
+
+      var btn = document.querySelector('button[dt-eid="em_bas_login_hl_web_pw_login"]');
+      if (!btn) {
+        var buttons = document.querySelectorAll('button, a');
+        for (var i = 0; i < buttons.length; i++) {
+          var text = (buttons[i].textContent || '').trim();
+          if (text === '账密登录' || text === '密码登录') {
+            btn = buttons[i];
+            break;
+          }
+        }
+      }
+
+      if (btn && !btn.disabled) {
+        window.__lxAutoSwitchedQQPwd = true;
+        btn.click();
+        return;
+      }
+
+      if (attempts < 28) {
+        setTimeout(trySwitchToPassword, 250);
+      }
+    }
+
+    trySwitchToPassword();
   } catch (e) {}
   return true;
 })();
@@ -93,7 +136,6 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
   const [loadError, setLoadError] = useState('')
 
   const c = useFlowColors()
-  const statusBarHeight = useStatusbarHeight()
 
   const activeUrl = useMemo(() => buildQQLoginUrl(mode), [mode])
   const activeTab = useMemo(() => MODE_TABS.find((item) => item.id === mode) ?? MODE_TABS[0], [mode])
@@ -150,8 +192,6 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
     )
     const sources: CookieSourceEntry[] = []
 
-    // 1. Primary path: read raw Cookie strings directly from Android WebView CookieManager
-    // (preserves HttpOnly cookies like qm_keyst and avoids @react-native-cookies HttpCookie.parse crashes).
     const nativeRawMap = await getWebViewCookies(urls).catch(() => ({} as Record<string, string>))
     let hasNativeRaw = false
     for (const url of urls) {
@@ -162,7 +202,6 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
       }
     }
 
-    // 2. Fallback path: query @react-native-cookies/cookies per URL when running on an older native shell.
     if (!hasNativeRaw) {
       const fallbackEntries = await Promise.all(
         urls.map(async (url) => {
@@ -177,7 +216,6 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
       sources.push(...fallbackEntries)
     }
 
-    // 3. Supplement with document.cookie captured from y.qq.com pages inside the WebView.
     for (const [url, raw] of docCookiesRef.current.entries()) {
       if (raw) sources.push({ url, raw })
     }
@@ -212,8 +250,6 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
     [collectCookies, handleClose]
   )
 
-  // Periodically poll cookies while the modal is open: QQ Music writes qm_keyst via
-  // asynchronous XHR on wx_redirect.html, which may not trigger another navigation event.
   useEffect(() => {
     if (!visible || !ready) return
     const timer = setInterval(() => {
@@ -241,8 +277,8 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
   const handleLoadEnd = useCallback(() => {
     setLoading(false)
     const cur = currentUrlRef.current
-    if (mode !== 'web') {
-      webViewRef.current?.injectJavaScript(MOBILE_VIEWPORT_PATCH_JS)
+    if (mode === 'qq' && cur.includes('graph.qq.com')) {
+      webViewRef.current?.injectJavaScript(QQ_AUTO_PASSWORD_LOGIN_JS)
     }
     if (cur.includes('qq.com')) {
       webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
@@ -296,27 +332,35 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
   }, [mode, startFreshSession])
 
   return (
-    <Modal ref={modalRef} onHide={handleModalHide} statusBarPadding={false} bgHide={false}>
+    <Modal
+      ref={modalRef}
+      onHide={handleModalHide}
+      statusBarTranslucent={false}
+      statusBarPadding={false}
+      bgHide={false}
+    >
       <View style={[styles.container, { backgroundColor: c.bg }]}>
         <View
           style={[
             styles.header,
             {
-              height: 52 + statusBarHeight,
-              paddingTop: statusBarHeight,
               backgroundColor: c.bg,
               borderBottomColor: c.line,
             },
           ]}
         >
-          <TouchableOpacity onPress={handleClose} style={styles.iconBtn}>
-            <Icon name="chevron-left" size={22} color={c.text} />
+          <TouchableOpacity onPress={handleClose} hitSlop={HIT_SLOP} style={styles.iconBtn}>
+            <Icon name="chevron-left" size={24} color={c.text} />
           </TouchableOpacity>
-          <Text size={16} color={c.text} style={{ fontWeight: '700', flex: 1, textAlign: 'center' }}>
+          <Text size={16} color={c.text} style={{ fontWeight: '700', flex: 1, textAlign: 'center' }} numberOfLines={1}>
             QQ 音乐登录
           </Text>
           <View style={styles.headerActions}>
-            <TouchableOpacity onPress={handleReload} style={[styles.smallBtn, { backgroundColor: c.glass }]}>
+            <TouchableOpacity
+              onPress={handleReload}
+              hitSlop={HIT_SLOP}
+              style={[styles.smallBtn, { backgroundColor: c.glass }]}
+            >
               <Text size={12} color={c.text}>
                 刷新
               </Text>
@@ -326,6 +370,7 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
                 webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
                 void extractCookies(currentUrlRef.current || activeUrl, true)
               }}
+              hitSlop={HIT_SLOP}
               style={[styles.confirmBtn, { backgroundColor: c.accentSoft }]}
             >
               <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
@@ -343,6 +388,7 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
                 <TouchableOpacity
                   key={tab.id}
                   onPress={() => handleSwitchMode(tab.id)}
+                  hitSlop={HIT_SLOP}
                   style={[
                     styles.tabPill,
                     {
@@ -351,7 +397,7 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
                     },
                   ]}
                 >
-                  <Text size={12} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
+                  <Text size={13} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
                     {tab.label}
                   </Text>
                 </TouchableOpacity>
@@ -383,12 +429,14 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
                 setLoading(false)
                 setLoadError(desc)
               }}
+              injectedJavaScript={mode === 'qq' ? QQ_AUTO_PASSWORD_LOGIN_JS : 'true;'}
               javaScriptEnabled
               javaScriptCanOpenWindowsAutomatically
               setSupportMultipleWindows={false}
               sharedCookiesEnabled
               thirdPartyCookiesEnabled
               domStorageEnabled
+              nestedScrollEnabled
               mixedContentMode="compatibility"
               scalesPageToFit={mode === 'web'}
               setBuiltInZoomControls={mode === 'web'}
@@ -405,7 +453,7 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
           )}
 
           {loading && !loadError && ready ? (
-            <View style={[styles.loadingBar, { backgroundColor: c.card, borderColor: c.line }]}>
+            <View pointerEvents="none" style={[styles.loadingBar, { backgroundColor: c.card, borderColor: c.line }]}>
               <ActivityIndicator size="small" color={c.accent} />
               <Text size={11} color={c.muted} style={{ marginLeft: 6 }}>
                 正在加载登录页面...
@@ -423,7 +471,7 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
               </Text>
               <View style={styles.errorActions}>
                 <TouchableOpacity onPress={handleReload} style={[styles.retryBtn, { backgroundColor: c.accent }]}>
-                  <Text size={12} color={c.onAccent} style={{ fontWeight: '700' }}>
+                  <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
                     重新加载
                   </Text>
                 </TouchableOpacity>
@@ -432,7 +480,7 @@ export default forwardRef<QQLoginModalType, {}>((_props, ref) => {
                     onPress={() => handleSwitchMode('web')}
                     style={[styles.retryBtn, { backgroundColor: c.glass }]}
                   >
-                    <Text size={12} color={c.text}>
+                    <Text size={13} color={c.text}>
                       切换官网完整版
                     </Text>
                   </TouchableOpacity>
@@ -451,49 +499,58 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 10,
+    paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   smallBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 12,
+    minHeight: 38,
+    minWidth: 52,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabBar: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   tabRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   tabPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   webWrap: {
     flex: 1,
@@ -527,8 +584,10 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   retryBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 14,
+    minHeight: 42,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })

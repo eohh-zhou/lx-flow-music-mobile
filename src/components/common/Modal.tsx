@@ -1,6 +1,6 @@
 // import { createStyle } from '@/utils/tools'
 import { useImperativeHandle, forwardRef, useState, useMemo } from 'react'
-import { Modal, TouchableWithoutFeedback, View, type ModalProps as _ModalProps } from 'react-native'
+import { Modal, StatusBar, TouchableWithoutFeedback, View, type ModalProps as _ModalProps } from 'react-native'
 import { useStatusbarHeight } from '@/store/common/hook'
 // import { useWindowSize } from '@/utils/hooks'
 
@@ -51,6 +51,7 @@ export default forwardRef<ModalType, ModalProps>(
       bgHide = true,
       bgColor = 'rgba(0,0,0,0)',
       statusBarPadding = true,
+      statusBarTranslucent = true,
       children,
       ...props
     }: ModalProps,
@@ -59,6 +60,8 @@ export default forwardRef<ModalType, ModalProps>(
     const [visible, setVisible] = useState(false)
     // const { window: windowSize } = useWindowSize()
     const statusBarHeight = useStatusbarHeight()
+    const safeStatusBarHeight = Math.max(statusBarHeight, StatusBar.currentHeight ?? 0)
+    const topPadding = statusBarTranslucent && statusBarPadding ? safeStatusBarHeight : 0
     const handleRequestClose = () => {
       if (keyHide) {
         setVisible(false)
@@ -87,20 +90,18 @@ export default forwardRef<ModalType, ModalProps>(
         animationType="fade"
         transparent={true}
         hardwareAccelerated={true}
-        statusBarTranslucent={true}
+        statusBarTranslucent={statusBarTranslucent}
         visible={visible}
         onRequestClose={handleRequestClose}
         {...props}
       >
-        {/* <StatusBar /> */}
-        {/* <View style={{ flex: 1, paddingTop: statusBarPadding ? StatusBar.currentHeight : 0 }}> */}
-        <TouchableWithoutFeedback
-          style={{ flex: 1, paddingTop: statusBarPadding ? statusBarHeight : 0 }}
-          onPress={handleBgClose}
-        >
-          <View style={{ flex: 1, backgroundColor: bgColor }}>{memoChildren}</View>
-        </TouchableWithoutFeedback>
-        {/* </View> */}
+        {bgHide ? (
+          <TouchableWithoutFeedback onPress={handleBgClose}>
+            <View style={{ flex: 1, paddingTop: topPadding, backgroundColor: bgColor }}>{memoChildren}</View>
+          </TouchableWithoutFeedback>
+        ) : (
+          <View style={{ flex: 1, paddingTop: topPadding, backgroundColor: bgColor }}>{memoChildren}</View>
+        )}
       </Modal>
     )
   }

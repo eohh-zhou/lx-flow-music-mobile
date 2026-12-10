@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
-import { View, TouchableOpacity } from 'react-native'
+import { View, StatusBar, TouchableOpacity } from 'react-native'
 
 import Modal, { type ModalType } from './Modal'
 import { Icon } from '@/components/common/Icon'
@@ -36,14 +36,13 @@ const styles = createStyle({
   closeBtn: {
     position: 'absolute',
     right: 0,
-    // borderTopRightRadius: 8,
+    top: 0,
     flexGrow: 0,
     flexShrink: 0,
-    height: 30,
-    width: 30,
+    height: 44,
+    width: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    // backgroundColor: '#eee',
   },
 })
 
@@ -76,7 +75,7 @@ export default forwardRef<PopupType, PopupProps>(
   ) => {
     const theme = useTheme()
     const { keyboardShown, keyboardHeight } = useKeyboard()
-    const statusBarHeight = useStatusbarHeight()
+    const statusBarHeight = Math.max(useStatusbarHeight(), StatusBar.currentHeight ?? 0)
 
     const modalRef = useRef<ModalType>(null)
 
@@ -91,9 +90,10 @@ export default forwardRef<PopupType, PopupProps>(
         closeBtn ? (
           <TouchableOpacity
             style={styles.closeBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             onPress={() => modalRef.current?.setVisible(false)}
           >
-            <Icon name="close" style={{ color: theme['c-font-label'] }} size={12} />
+            <Icon name="close" style={{ color: theme['c-font-label'] }} size={14} />
           </TouchableOpacity>
         ) : null,
       [closeBtn, theme]

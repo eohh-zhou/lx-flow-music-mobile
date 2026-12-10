@@ -122,5 +122,6 @@ test('WyCookie avoids global CookieManager.clearAll and WebLoginModal keeps Yidu
   assert.match(modalSrc, /hasWyAuthCookie\(/)
   assert.match(modalSrc, /wyApi\.getUid\(cookieString,\s*0,\s*\{\s*silent:\s*true\s*\}\)/)
   assert.match(modalSrc, /onHide=\{handleModalHide\}/)
+  assert.match(modalSrc, /statusBarTranslucent=\{false\}/)
   assert.match(modalSrc, /setSupportMultipleWindows=\{false\}/)
 })

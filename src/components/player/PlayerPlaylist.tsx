@@ -509,9 +509,11 @@ const styles = createStyle({
     gap: 6,
   },
   miniPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 12,
+    justifyContent: 'center',
   },
   closeButton: {
     padding: 12,
@@ -524,7 +526,7 @@ const styles = createStyle({
     alignItems: 'center',
   },
   removeRowBtn: {
-    width: 34,
+    width: 40,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
@@ -567,8 +569,8 @@ const styles = createStyle({
     justifyContent: 'center',
   },
   tempRemoveBtn: {
-    width: 32,
-    height: 32,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

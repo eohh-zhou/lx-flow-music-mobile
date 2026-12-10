@@ -22,10 +22,9 @@ export interface YouTubeLoginModalType {
 
 const Header = ({ onClose }: { onClose: () => void }) => {
   const theme = useTheme();
-  const statusBarHeight = useStatusbarHeight();
   return (
-    <View style={[styles.header, { height: 50 + statusBarHeight, paddingTop: statusBarHeight, backgroundColor: theme['c-content-background'] }]}>
-      <TouchableOpacity onPress={onClose} style={styles.backButton}>
+    <View style={[styles.header, { height: 54, backgroundColor: theme['c-content-background'] }]}>
+      <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={styles.backButton}>
         <Icon name="chevron-left" size={24} color={theme['c-font']} />
       </TouchableOpacity>
       {/* [+] 修改标题 */}
@@ -77,7 +76,7 @@ export default forwardRef<YouTubeLoginModalType, {}>((props, ref) => {
   const injectedJavaScript = `true;`;
 
   return (
-    <Modal ref={modalRef} statusBarPadding={false} bgHide={false}>
+    <Modal ref={modalRef} statusBarTranslucent={false} statusBarPadding={false} bgHide={false}>
       <View style={[styles.container, { backgroundColor: theme['c-content-background'] }]}>
         <Header onClose={handleClose} />
         <WebView

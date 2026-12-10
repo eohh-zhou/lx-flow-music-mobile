@@ -1,7 +1,7 @@
 {
   "name": "lx-flow-music-mobile",
-  "version": "0.5.1",
-  "versionCode": 7,
+  "version": "0.5.2",
+  "versionCode": 8,
   "private": true,
   "scripts": {
     "dev": "react-native run-android --active-arch-only",

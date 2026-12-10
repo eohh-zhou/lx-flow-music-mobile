@@ -741,15 +741,17 @@ const styles = createStyle({
     fontSize: 13,
   },
   headerIconButton: {
-    width: 34,
-    height: 34,
+    width: 42,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
   scanButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 4,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 6,
+    justifyContent: 'center',
   },
   songItem: {
     height: ITEM_HEIGHT,

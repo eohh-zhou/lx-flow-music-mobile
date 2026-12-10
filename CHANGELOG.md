@@ -1,5 +1,14 @@
 # LX Flow Music 安卓版更新日志
 
+## [0.5.2](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.2) - 2026-12-10
+
+### 彻底修复弹窗触摸拦截、状态栏遮挡与单手机登录体验
+
+- 修复公共 `Modal.tsx` 外层 `TouchableWithoutFeedback` 抢占 WebView 触摸事件导致 QQ「账密登录」和网易云登录页无法点击的根因。
+- 登录弹窗改为 `statusBarTranslucent={false}` 并修正 `Modal` / `Popup` / `ChoosePath` 状态栏安全高度，彻底解决顶部按钮被手机状态栏/挖孔遮挡的问题。
+- QQ 登录打开即自动跳过扫码页直达「账密登录」输入表单并放大复选框与按钮；网易云默认「手机号登录」并放大协议勾选与按钮热区。
+- 全量复核并加大弹窗关闭键、播放队列、每日推荐、发现页、为你推荐、本地音乐、WebDAV / OneDrive、B 站音乐、听歌档案、歌手详情与设置页偏小按钮的触控热区。
+
 ## [0.5.1](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.1) - 2026-12-10
 
 ### QQ 音乐与网易云音乐登录全面修复

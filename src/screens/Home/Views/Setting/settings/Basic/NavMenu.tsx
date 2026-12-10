@@ -207,8 +207,8 @@ const styles = StyleSheet.create({
   },
   moveBtn: {
     padding: 4,
-    minWidth: 28,
-    height: 28,
+    minWidth: 38,
+    height: 38,
     justifyContent: 'center',
     alignItems: 'center',
   },

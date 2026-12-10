@@ -4,7 +4,6 @@ import Modal, { type ModalType } from '@/components/common/Modal'
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
 import CookieManager from '@react-native-cookies/cookies'
 import { useFlowColors } from '@/theme/flow'
-import { useStatusbarHeight } from '@/store/common/hook'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import { toast } from '@/utils/tools'
@@ -27,17 +26,18 @@ export interface WebLoginModalType {
 }
 
 const POLL_INTERVAL_MS = 1200
+const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 }
 
 const MODE_TABS: Array<{ id: WyLoginMode; label: string; tip: string }> = [
   {
     id: 'mobile',
-    label: '手机登录',
-    tip: '推荐使用手机号验证码或密码登录，登录完成后会自动检测并保存',
+    label: '手机号登录',
+    tip: '请先勾选页面底部「同意」条款，再使用手机号验证码或密码登录（无需扫码）',
   },
   {
     id: 'web',
     label: '官网完整版',
-    tip: '完整桌面版网易云网页（支持扫码 / 邮箱 / 手机登录），支持双指缩放',
+    tip: '完整版网页兜底（支持双指缩放、邮箱/密码登录）',
   },
 ]
 
@@ -57,7 +57,8 @@ const DOC_COOKIE_BRIDGE_JS = `
 `
 
 // Keep the touch fix for NetEase mobile login page: prevents body capture touchmove
-// from hijacking Yidun slider captcha and fixes tapping the terms checkbox on Android WebView.
+// from hijacking Yidun slider captcha, fixes tapping the terms checkbox, and enlarges
+// tap targets on Android WebView.
 const NETEASE_MOBILE_TOUCH_PATCH_JS = `
 (function() {
   if (window.__lxNeteaseLoginTouchPatch) return true;
@@ -90,13 +91,13 @@ const NETEASE_MOBILE_TOUCH_PATCH_JS = `
   document.addEventListener('touchend', function(event) {
     if (!event.changedTouches || event.changedTouches.length !== 1) return;
     var touch = event.changedTouches[0];
-    if (Math.abs(touch.clientX - touchStartX) > 8 || Math.abs(touch.clientY - touchStartY) > 8) return;
+    if (Math.abs(touch.clientX - touchStartX) > 10 || Math.abs(touch.clientY - touchStartY) > 10) return;
 
     var target = event.target;
     if (!target || !target.closest) return;
     if (target.closest('a[href*="official-terms"]')) return;
 
-    var clickable = target.closest('span,label');
+    var clickable = target.closest('span,label,input[type="checkbox"]');
     if (!clickable) return;
 
     var terms = clickable.parentElement;
@@ -122,6 +123,23 @@ const NETEASE_MOBILE_TOUCH_PATCH_JS = `
 })();
 `
 
+const NETEASE_MOBILE_STYLE_PATCH_JS = `
+(function() {
+  try {
+    if (!document.getElementById('__lx_wy_mobile_style')) {
+      var style = document.createElement('style');
+      style.id = '__lx_wy_mobile_style';
+      style.textContent = [
+        'input[type="checkbox"] { min-width: 20px !important; min-height: 20px !important; }',
+        'button { min-height: 40px !important; }'
+      ].join('\\n');
+      (document.head || document.documentElement).appendChild(style);
+    }
+  } catch (e) {}
+  return true;
+})();
+`
+
 export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
   const modalRef = useRef<ModalType>(null)
   const webViewRef = useRef<WebView>(null)
@@ -140,7 +158,6 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
   const [loadError, setLoadError] = useState('')
 
   const c = useFlowColors()
-  const statusBarHeight = useStatusbarHeight()
 
   const activeUrl = useMemo(() => buildWyLoginUrl(mode), [mode])
   const activeUserAgent = useMemo(() => getWyLoginUserAgent(mode), [mode])
@@ -199,8 +216,6 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
     )
     const sources: CookieSourceEntry[] = []
 
-    // 1. Primary path: read raw Cookie strings directly from Android WebView CookieManager
-    // so HttpOnly MUSIC_U is preserved and @react-native-cookies HttpCookie.parse crashes are avoided.
     const nativeRawMap = await getWebViewCookies(urls).catch(() => ({} as Record<string, string>))
     let hasNativeRaw = false
     for (const url of urls) {
@@ -211,7 +226,6 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
       }
     }
 
-    // 2. Fallback path for older native shells without getWebViewCookies.
     if (!hasNativeRaw) {
       const fallbackEntries = await Promise.all(
         urls.map(async (url) => {
@@ -226,7 +240,6 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
       sources.push(...fallbackEntries)
     }
 
-    // 3. Supplement with document.cookie collected from music.163.com inside the WebView.
     for (const [url, raw] of docCookiesRef.current.entries()) {
       if (raw) sources.push({ url, raw })
     }
@@ -297,11 +310,14 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
   const handleLoadEnd = useCallback(() => {
     setLoading(false)
     const cur = currentUrlRef.current
+    if (mode === 'mobile') {
+      webViewRef.current?.injectJavaScript(NETEASE_MOBILE_STYLE_PATCH_JS)
+    }
     if (cur.includes('163.com')) {
       webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
       void extractAndVerifyCookies(cur, false)
     }
-  }, [extractAndVerifyCookies])
+  }, [mode, extractAndVerifyCookies])
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
@@ -349,27 +365,35 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
   }, [mode, startFreshSession])
 
   return (
-    <Modal ref={modalRef} onHide={handleModalHide} statusBarPadding={false} bgHide={false}>
+    <Modal
+      ref={modalRef}
+      onHide={handleModalHide}
+      statusBarTranslucent={false}
+      statusBarPadding={false}
+      bgHide={false}
+    >
       <View style={[styles.container, { backgroundColor: c.bg }]}>
         <View
           style={[
             styles.header,
             {
-              height: 52 + statusBarHeight,
-              paddingTop: statusBarHeight,
               backgroundColor: c.bg,
               borderBottomColor: c.line,
             },
           ]}
         >
-          <TouchableOpacity onPress={handleClose} style={styles.iconBtn}>
-            <Icon name="chevron-left" size={22} color={c.text} />
+          <TouchableOpacity onPress={handleClose} hitSlop={HIT_SLOP} style={styles.iconBtn}>
+            <Icon name="chevron-left" size={24} color={c.text} />
           </TouchableOpacity>
-          <Text size={16} color={c.text} style={{ fontWeight: '700', flex: 1, textAlign: 'center' }}>
+          <Text size={16} color={c.text} style={{ fontWeight: '700', flex: 1, textAlign: 'center' }} numberOfLines={1}>
             网易云音乐登录
           </Text>
           <View style={styles.headerActions}>
-            <TouchableOpacity onPress={handleReload} style={[styles.smallBtn, { backgroundColor: c.glass }]}>
+            <TouchableOpacity
+              onPress={handleReload}
+              hitSlop={HIT_SLOP}
+              style={[styles.smallBtn, { backgroundColor: c.glass }]}
+            >
               <Text size={12} color={c.text}>
                 刷新
               </Text>
@@ -379,6 +403,7 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
                 webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
                 void extractAndVerifyCookies(currentUrlRef.current || activeUrl, true)
               }}
+              hitSlop={HIT_SLOP}
               style={[styles.confirmBtn, { backgroundColor: c.accentSoft }]}
             >
               <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
@@ -396,6 +421,7 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
                 <TouchableOpacity
                   key={tab.id}
                   onPress={() => handleSwitchMode(tab.id)}
+                  hitSlop={HIT_SLOP}
                   style={[
                     styles.tabPill,
                     {
@@ -404,7 +430,7 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
                     },
                   ]}
                 >
-                  <Text size={12} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
+                  <Text size={13} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
                     {tab.label}
                   </Text>
                 </TouchableOpacity>
@@ -437,13 +463,14 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
                 setLoadError(desc)
               }}
               injectedJavaScriptBeforeContentLoaded={mode === 'mobile' ? NETEASE_MOBILE_TOUCH_PATCH_JS : undefined}
-              injectedJavaScript="true;"
+              injectedJavaScript={mode === 'mobile' ? NETEASE_MOBILE_STYLE_PATCH_JS : 'true;'}
               javaScriptEnabled
               javaScriptCanOpenWindowsAutomatically
               setSupportMultipleWindows={false}
               sharedCookiesEnabled
               thirdPartyCookiesEnabled
               domStorageEnabled
+              nestedScrollEnabled
               mixedContentMode="compatibility"
               scalesPageToFit={mode === 'web'}
               setBuiltInZoomControls={mode === 'web'}
@@ -460,7 +487,7 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
           )}
 
           {loading && !loadError && ready ? (
-            <View style={[styles.loadingBar, { backgroundColor: c.card, borderColor: c.line }]}>
+            <View pointerEvents="none" style={[styles.loadingBar, { backgroundColor: c.card, borderColor: c.line }]}>
               <ActivityIndicator size="small" color={c.accent} />
               <Text size={11} color={c.muted} style={{ marginLeft: 6 }}>
                 正在加载登录页面...
@@ -478,7 +505,7 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
               </Text>
               <View style={styles.errorActions}>
                 <TouchableOpacity onPress={handleReload} style={[styles.retryBtn, { backgroundColor: c.accent }]}>
-                  <Text size={12} color={c.onAccent} style={{ fontWeight: '700' }}>
+                  <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
                     重新加载
                   </Text>
                 </TouchableOpacity>
@@ -487,7 +514,7 @@ export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
                     onPress={() => handleSwitchMode('web')}
                     style={[styles.retryBtn, { backgroundColor: c.glass }]}
                   >
-                    <Text size={12} color={c.text}>
+                    <Text size={13} color={c.text}>
                       切换官网完整版
                     </Text>
                   </TouchableOpacity>
@@ -506,49 +533,58 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 10,
+    paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   smallBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 12,
+    minHeight: 38,
+    minWidth: 52,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabBar: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   tabRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   tabPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   webWrap: {
     flex: 1,
@@ -582,8 +618,10 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   retryBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 14,
+    minHeight: 42,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })
