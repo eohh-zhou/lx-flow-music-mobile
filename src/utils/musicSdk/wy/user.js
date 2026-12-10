@@ -6,9 +6,9 @@ import settingState from "@/store/setting/state";
 import { setWyVipType } from "@/store/user/action";
 
 export default {
-  async getUid(cookie, retryNum = 0) {
+  async getUid(cookie, retryNum = 0, { silent = false } = {}) {
     if (!cookie) throw new Error('Cookie is required to get UID');
-    const maxRetries = 3;
+    const maxRetries = silent ? 0 : 3;
     const retryDelay = 200;
 
     try {
@@ -19,15 +19,17 @@ export default {
         return cachedData.uid;
       }
 
-      const csrfToken = (cookie.match(/_csrf=([^(;|$)]+)/) || [])[1];
+      const csrfToken = (cookie.match(/(?:^|;\s*)__?csrf=([^;\s]+)/) || [])[1];
+      const reqCookie = /(?:^|;\s*)os=/i.test(cookie) ? cookie : `${cookie}; os=pc`;
       const request = httpFetch('https://music.163.com/weapi/nuser/account/get', {
         method: 'post',
+        credentials: 'omit',
         headers: {
           'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36 Edg/108.0.1462.54',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
           origin: 'https://music.163.com',
-          Referer: 'https://music.163.com',
-          cookie,
+          Referer: 'https://music.163.com/',
+          cookie: reqCookie,
         },
         form: weapi({
           csrf_token: csrfToken || '',
@@ -37,7 +39,7 @@ export default {
 
       if (statusCode !== 200 || body.code !== 200) throw new Error('获取UID失败');
       if (!body.account) {
-        toast('登录已过期或Cookie无效', 'long');
+        if (!silent) toast('登录已过期或Cookie无效', 'long');
         throw new Error('登录已过期或Cookie无效');
       }
 
@@ -48,7 +50,7 @@ export default {
     } catch (error) {
       if (retryNum < maxRetries) {
         await new Promise(resolve => setTimeout(resolve, retryDelay));
-        return this.getUid(cookie, retryNum + 1);
+        return this.getUid(cookie, retryNum + 1, { silent });
       } else {
         console.error('获取UID失败 (重试次数已达上限)', error);
         throw error;

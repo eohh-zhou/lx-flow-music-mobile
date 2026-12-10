@@ -6,29 +6,41 @@ import { updateSetting } from '@/core/common'
 export default () => {
   const wyModalRef = useRef<WebLoginModalType>(null)
   const qqModalRef = useRef<QQLoginModalType>(null)
+  const pendingShowWyRef = useRef(false)
+  const pendingShowQQRef = useRef(false)
   const [wyVisible, setWyVisible] = useState(false)
   const [qqVisible, setQqVisible] = useState(false)
 
   useEffect(() => {
+    if (wyVisible && pendingShowWyRef.current) {
+      pendingShowWyRef.current = false
+      wyModalRef.current?.show()
+    }
+  }, [wyVisible])
+
+  useEffect(() => {
+    if (qqVisible && pendingShowQQRef.current) {
+      pendingShowQQRef.current = false
+      qqModalRef.current?.show()
+    }
+  }, [qqVisible])
+
+  useEffect(() => {
     const handleShowWy = () => {
-      if (wyVisible) {
-        wyModalRef.current?.show()
+      if (wyModalRef.current) {
+        wyModalRef.current.show()
       } else {
+        pendingShowWyRef.current = true
         setWyVisible(true)
-        requestAnimationFrame(() => {
-          wyModalRef.current?.show()
-        })
       }
     }
 
     const handleShowQQ = () => {
-      if (qqVisible) {
-        qqModalRef.current?.show()
+      if (qqModalRef.current) {
+        qqModalRef.current.show()
       } else {
+        pendingShowQQRef.current = true
         setQqVisible(true)
-        requestAnimationFrame(() => {
-          qqModalRef.current?.show()
-        })
       }
     }
 
@@ -50,7 +62,7 @@ export default () => {
       global.app_event.off('tx-cookie-set', handleTxCookieSet)
       global.app_event.off('wy-cookie-set', handleWyCookieSet)
     }
-  }, [wyVisible, qqVisible])
+  }, [])
 
   return (
     <>

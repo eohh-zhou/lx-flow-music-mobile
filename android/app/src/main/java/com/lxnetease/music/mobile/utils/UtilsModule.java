@@ -20,6 +20,7 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
 
 import androidx.core.app.LocaleManagerCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -31,12 +32,14 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
+import com.facebook.react.bridge.ReadableArray;
 import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeArray;
 
 import java.io.File;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -426,6 +429,78 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       AudioManager.FLAG_SHOW_UI
     );
     promise.resolve(null);
+  }
+
+  /**
+   * Read raw Cookie strings directly from Android WebView's CookieManager without
+   * passing them through java.net.HttpCookie.parse(), which throws on commas or
+   * non-RFC cookie values frequently present on qq.com domains.
+   */
+  @ReactMethod
+  public void getWebViewCookies(ReadableArray urls, Promise promise) {
+    try {
+      CookieManager cookieManager = CookieManager.getInstance();
+      cookieManager.setAcceptCookie(true);
+      cookieManager.flush();
+      WritableMap result = Arguments.createMap();
+      if (urls != null) {
+        for (int i = 0; i < urls.size(); i++) {
+          String url = urls.getString(i);
+          if (url == null || url.isEmpty()) continue;
+          String raw = cookieManager.getCookie(url);
+          result.putString(url, raw != null ? raw : "");
+        }
+      }
+      promise.resolve(result);
+    } catch (Exception e) {
+      promise.reject("COOKIE_READ_ERROR", e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Expire cookies only for the specified URLs/domains so clearing QQ login state
+   * does not wipe unrelated WebView logins such as NetEase Cloud Music.
+   */
+  @ReactMethod
+  public void clearWebViewCookiesForUrls(ReadableArray urls, Promise promise) {
+    try {
+      CookieManager cookieManager = CookieManager.getInstance();
+      cookieManager.setAcceptCookie(true);
+      if (urls != null) {
+        for (int i = 0; i < urls.size(); i++) {
+          String url = urls.getString(i);
+          if (url == null || url.isEmpty()) continue;
+          String raw = cookieManager.getCookie(url);
+          if (raw == null || raw.isEmpty()) continue;
+          String host = null;
+          try {
+            host = URI.create(url).getHost();
+          } catch (Exception ignored) {}
+          String[] parts = raw.split(";");
+          for (String part : parts) {
+            int eq = part.indexOf('=');
+            if (eq <= 0) continue;
+            String name = part.substring(0, eq).trim();
+            if (name.isEmpty()) continue;
+            cookieManager.setCookie(url, name + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/");
+            if (host != null && !host.isEmpty()) {
+              cookieManager.setCookie(url, name + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=" + host);
+              cookieManager.setCookie(url, name + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=." + host);
+              String[] labels = host.split("\\.");
+              if (labels.length >= 2) {
+                String rootDomain = labels[labels.length - 2] + "." + labels[labels.length - 1];
+                cookieManager.setCookie(url, name + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=" + rootDomain);
+                cookieManager.setCookie(url, name + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=." + rootDomain);
+              }
+            }
+          }
+        }
+      }
+      cookieManager.flush();
+      promise.resolve(true);
+    } catch (Exception e) {
+      promise.reject("COOKIE_CLEAR_ERROR", e.getMessage(), e);
+    }
   }
 }
 

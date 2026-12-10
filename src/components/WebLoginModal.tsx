@@ -1,202 +1,589 @@
-import { forwardRef, useImperativeHandle, useRef, useCallback } from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import Modal, { type ModalType } from '@/components/common/Modal';
-import WebView, { type WebViewNavigation } from 'react-native-webview';
-import { useTheme } from '@/store/theme/hook';
-import { useStatusbarHeight } from '@/store/common/hook';
-import { Icon } from '@/components/common/Icon';
-import Text from '@/components/common/Text';
-import { toast } from '@/utils/tools';
-import wyApi from '@/utils/musicSdk/wy/user';
-import CookieManager from '@react-native-cookies/cookies';
-
-
-const LOGIN_URL = 'https://music.163.com/m/login';
-const SUCCESS_URL_FLAG = 'music.163.com';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native'
+import Modal, { type ModalType } from '@/components/common/Modal'
+import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
+import CookieManager from '@react-native-cookies/cookies'
+import { useFlowColors } from '@/theme/flow'
+import { useStatusbarHeight } from '@/store/common/hook'
+import { Icon } from '@/components/common/Icon'
+import Text from '@/components/common/Text'
+import { toast } from '@/utils/tools'
+import wyApi from '@/utils/musicSdk/wy/user'
+import { clearWebViewCookiesForUrls, getWebViewCookies } from '@/utils/nativeModules/utils'
+import type { CookieSourceEntry } from '@/utils/qqLogin'
+import {
+  buildWyLoginUrl,
+  classifyWyWebViewNavigation,
+  getWyLoginUserAgent,
+  hasWyAuthCookie,
+  mergeWyCookies,
+  WY_COOKIE_CLEAR_URLS,
+  WY_COOKIE_READ_URLS,
+  type WyLoginMode,
+} from '@/utils/wyLogin'
 
 export interface WebLoginModalType {
-  show: () => void;
+  show: () => void
 }
 
-const Header = ({ onClose }: { onClose: () => void }) => {
-  const theme = useTheme();
-  const statusBarHeight = useStatusbarHeight();
+const POLL_INTERVAL_MS = 1200
 
-  return (
-    <View style={[styles.header, { height: 50 + statusBarHeight, paddingTop: statusBarHeight, backgroundColor: theme['c-content-background'] }]}>
-      <TouchableOpacity onPress={onClose} style={styles.backButton}>
-        <Icon name="chevron-left" size={24} color={theme['c-font']} />
-      </TouchableOpacity>
-      <Text size={18}>网易云音乐登录</Text>
-      <View style={styles.backButton} />
-    </View>
-  );
-};
-export default forwardRef<WebLoginModalType, {}>((props, ref) => {
-  const modalRef = useRef<ModalType>(null);
-  const webViewRef = useRef<WebView>(null);
-  const loggedInRef = useRef(false);
-  const isCheckingRef = useRef(false);
-  const theme = useTheme();
+const MODE_TABS: Array<{ id: WyLoginMode; label: string; tip: string }> = [
+  {
+    id: 'mobile',
+    label: '手机登录',
+    tip: '推荐使用手机号验证码或密码登录，登录完成后会自动检测并保存',
+  },
+  {
+    id: 'web',
+    label: '官网完整版',
+    tip: '完整桌面版网易云网页（支持扫码 / 邮箱 / 手机登录），支持双指缩放',
+  },
+]
 
-  useImperativeHandle(ref, () => ({
-    show() {
-      loggedInRef.current = false;
-      isCheckingRef.current = false;
-      modalRef.current?.setVisible(true);
-    },
-  }));
+const DOC_COOKIE_BRIDGE_JS = `
+(function() {
+  try {
+    if (window.ReactNativeWebView && typeof document !== 'undefined') {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'wy_doc_cookie',
+        url: String(location.href || ''),
+        cookie: String(document.cookie || '')
+      }));
+    }
+  } catch (e) {}
+  return true;
+})();
+`
+
+// Keep the touch fix for NetEase mobile login page: prevents body capture touchmove
+// from hijacking Yidun slider captcha and fixes tapping the terms checkbox on Android WebView.
+const NETEASE_MOBILE_TOUCH_PATCH_JS = `
+(function() {
+  if (window.__lxNeteaseLoginTouchPatch) return true;
+  window.__lxNeteaseLoginTouchPatch = true;
+
+  var originalAddEventListener = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    var isCapture = options === true || !!(options && options.capture);
+    var isBodyTouchMove = type === 'touchmove' && isCapture && (this === document || this === document.body);
+    if (isBodyTouchMove && typeof listener === 'function') {
+      var wrappedListener = function(event) {
+        var yidun = document.querySelector('.yidun');
+        if (yidun && !yidun.contains(event.target)) return;
+        return listener.call(this, event);
+      };
+      return originalAddEventListener.call(this, type, wrappedListener, options);
+    }
+    return originalAddEventListener.call(this, type, listener, options);
+  };
+
+  var touchStartX = 0;
+  var touchStartY = 0;
+
+  document.addEventListener('touchstart', function(event) {
+    if (!event.touches || event.touches.length !== 1) return;
+    touchStartX = event.touches[0].clientX;
+    touchStartY = event.touches[0].clientY;
+  }, true);
+
+  document.addEventListener('touchend', function(event) {
+    if (!event.changedTouches || event.changedTouches.length !== 1) return;
+    var touch = event.changedTouches[0];
+    if (Math.abs(touch.clientX - touchStartX) > 8 || Math.abs(touch.clientY - touchStartY) > 8) return;
+
+    var target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest('a[href*="official-terms"]')) return;
+
+    var clickable = target.closest('span,label');
+    if (!clickable) return;
+
+    var terms = clickable.parentElement;
+    if (
+      !terms ||
+      !terms.textContent ||
+      terms.textContent.indexOf('同意') === -1 ||
+      !terms.querySelector('a[href*="official-terms"]')
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    clickable.dispatchEvent(new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+    }));
+  }, true);
+
+  return true;
+})();
+`
+
+export default forwardRef<WebLoginModalType, {}>((_props, ref) => {
+  const modalRef = useRef<ModalType>(null)
+  const webViewRef = useRef<WebView>(null)
+  const loggedInRef = useRef(false)
+  const checkingRef = useRef(false)
+  const currentUrlRef = useRef('')
+  const docCookiesRef = useRef<Map<string, string>>(new Map())
+  const lastFailedCookieRef = useRef('')
+  const openSeqRef = useRef(0)
+
+  const [visible, setVisible] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [mode, setMode] = useState<WyLoginMode>('mobile')
+  const [sessionKey, setSessionKey] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+
+  const c = useFlowColors()
+  const statusBarHeight = useStatusbarHeight()
+
+  const activeUrl = useMemo(() => buildWyLoginUrl(mode), [mode])
+  const activeUserAgent = useMemo(() => getWyLoginUserAgent(mode), [mode])
+  const activeTab = useMemo(() => MODE_TABS.find((item) => item.id === mode) ?? MODE_TABS[0], [mode])
+
+  const handleModalHide = useCallback(() => {
+    openSeqRef.current += 1
+    setVisible(false)
+    setReady(false)
+  }, [])
 
   const handleClose = useCallback(() => {
-    modalRef.current?.setVisible(false);
-  }, []);
+    handleModalHide()
+    modalRef.current?.setVisible(false)
+  }, [handleModalHide])
 
-  const stopPolling = () => {
-    // 可以在这里停止任何轮询操作
-  };
+  const startFreshSession = useCallback(async (nextMode: WyLoginMode, clearSession: boolean) => {
+    const seq = ++openSeqRef.current
+    loggedInRef.current = false
+    checkingRef.current = false
+    lastFailedCookieRef.current = ''
+    docCookiesRef.current.clear()
+    currentUrlRef.current = buildWyLoginUrl(nextMode)
+    setMode(nextMode)
+    setLoadError('')
+    setLoading(true)
+    setReady(false)
 
-  const handleNavigationStateChange = async (navState: WebViewNavigation) => {
-    console.log('Web登录: 页面导航状态变化:', navState.url);
-    const url = navState.url;
-    const isLoggedIn = url.includes(SUCCESS_URL_FLAG) && !url.includes('/login') && !url.includes('/m/login');
-    if (isLoggedIn) {
-      console.log('Web登录: extracting cookies via CookieManager');
-      try {
-        const cookies = await CookieManager.get(navState.url, true);
-        const cookieString = Object.values(cookies)
-          .map(c => `${c.name}=${c.value}`)
-          .join('; ');
-        console.log('Web登录: CookieManager captured cookies');
-        handleMessage({ nativeEvent: { data: cookieString } });
-      } catch (err) {
-        console.error('Web登录: CookieManager extraction failed, falling back to document.cookie', err);
-        webViewRef.current?.injectJavaScript('window.ReactNativeWebView.postMessage(document.cookie);');
+    if (clearSession) {
+      await clearWebViewCookiesForUrls(WY_COOKIE_CLEAR_URLS).catch(() => false)
+    }
+    if (openSeqRef.current !== seq) return
+    setSessionKey((k) => k + 1)
+    setReady(true)
+  }, [])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      show() {
+        setVisible(true)
+        modalRef.current?.setVisible(true)
+        // Clear stale music.163.com WebView cookies only (never touch QQ/other domains).
+        void startFreshSession('mobile', true)
+      },
+    }),
+    [startFreshSession]
+  )
+
+  const collectCookies = useCallback(async (hintUrl?: string): Promise<string> => {
+    const urls = Array.from(
+      new Set([
+        ...WY_COOKIE_READ_URLS,
+        ...(hintUrl && /^https?:\/\//i.test(hintUrl) ? [hintUrl] : []),
+      ])
+    )
+    const sources: CookieSourceEntry[] = []
+
+    // 1. Primary path: read raw Cookie strings directly from Android WebView CookieManager
+    // so HttpOnly MUSIC_U is preserved and @react-native-cookies HttpCookie.parse crashes are avoided.
+    const nativeRawMap = await getWebViewCookies(urls).catch(() => ({} as Record<string, string>))
+    let hasNativeRaw = false
+    for (const url of urls) {
+      const raw = nativeRawMap[url]
+      if (raw) {
+        hasNativeRaw = true
+        sources.push({ url, raw })
       }
     }
-  };
-  const handleMessage = async (event: any) => {
-    console.log('Web登录: 收到消息:', event.nativeEvent.data);
-    if (loggedInRef.current || isCheckingRef.current) return;
 
-    const cookie = event.nativeEvent.data;
-    if (!cookie || !cookie.includes('S_INFO=')) return;
-
-    isCheckingRef.current = true;
-    try {
-      // 使用 getUid 接口验证 Cookie 有效性
-      await wyApi.getUid(cookie);
-
-      // 验证成功
-      loggedInRef.current = true;
-      global.app_event.emit('wy-cookie-set', cookie);
-      toast('登录成功，已自动获取Cookie！');
-      handleClose();
-    } catch (error) {
-      // Cookie 无效，静默处理，等待用户后续操作
-      console.log('Web登录: Cookie验证失败:', (error as Error).message);
-    } finally {
-      isCheckingRef.current = false;
+    // 2. Fallback path for older native shells without getWebViewCookies.
+    if (!hasNativeRaw) {
+      const fallbackEntries = await Promise.all(
+        urls.map(async (url) => {
+          try {
+            const cookies = await CookieManager.get(url, true)
+            return { url, cookies: cookies as Record<string, { name?: string; value?: string }> }
+          } catch {
+            return { url }
+          }
+        })
+      )
+      sources.push(...fallbackEntries)
     }
-  };
 
-  const injectedJavaScriptBeforeContentLoaded = `
-    (function() {
-      if (window.__lxNeteaseLoginTouchPatch) return true;
-      window.__lxNeteaseLoginTouchPatch = true;
+    // 3. Supplement with document.cookie collected from music.163.com inside the WebView.
+    for (const [url, raw] of docCookiesRef.current.entries()) {
+      if (raw) sources.push({ url, raw })
+    }
 
-      var originalAddEventListener = EventTarget.prototype.addEventListener;
-      EventTarget.prototype.addEventListener = function(type, listener, options) {
-        var isCapture = options === true || !!(options && options.capture);
-        var isBodyTouchMove = type === 'touchmove' && isCapture && (this === document || this === document.body);
-        if (isBodyTouchMove && typeof listener === 'function') {
-          var wrappedListener = function(event) {
-            var yidun = document.querySelector('.yidun');
-            if (yidun && !yidun.contains(event.target)) return;
-            return listener.call(this, event);
-          };
-          return originalAddEventListener.call(this, type, wrappedListener, options);
+    return mergeWyCookies(sources)
+  }, [])
+
+  const extractAndVerifyCookies = useCallback(
+    async (hintUrl: string, notifyIfMissing = false) => {
+      if (loggedInRef.current || checkingRef.current) return
+      checkingRef.current = true
+      let candidateCookie = ''
+      try {
+        const cookieString = await collectCookies(hintUrl)
+        candidateCookie = cookieString
+        if (!hasWyAuthCookie(cookieString)) {
+          if (notifyIfMissing) {
+            toast('尚未检测到网易云音乐登录态（MUSIC_U），请在页面完成登录后重试')
+          }
+          return
         }
-        return originalAddEventListener.call(this, type, listener, options);
-      };
-
-      var touchStartX = 0;
-      var touchStartY = 0;
-
-      document.addEventListener('touchstart', function(event) {
-        if (!event.touches || event.touches.length !== 1) return;
-        touchStartX = event.touches[0].clientX;
-        touchStartY = event.touches[0].clientY;
-      }, true);
-
-      document.addEventListener('touchend', function(event) {
-        if (!event.changedTouches || event.changedTouches.length !== 1) return;
-        var touch = event.changedTouches[0];
-        if (Math.abs(touch.clientX - touchStartX) > 8 || Math.abs(touch.clientY - touchStartY) > 8) return;
-
-        var target = event.target;
-        if (!target || !target.closest) return;
-        if (target.closest('a[href*="official-terms"]')) return;
-
-        var clickable = target.closest('span,label');
-        if (!clickable) return;
-
-        var terms = clickable.parentElement;
-        if (
-          !terms ||
-          !terms.textContent ||
-          terms.textContent.indexOf('同意') === -1 ||
-          !terms.querySelector('a[href*="official-terms"]')
-        ) {
-          return;
+        if (!notifyIfMissing && cookieString === lastFailedCookieRef.current) {
+          return
         }
 
-        event.preventDefault();
-        event.stopPropagation();
-        clickable.dispatchEvent(new MouseEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          view: window,
-        }));
-      }, true);
+        await wyApi.getUid(cookieString, 0, { silent: true })
 
-      return true;
-    })();
-  `;
-  const injectedJavaScript = `true;`;
+        loggedInRef.current = true
+        global.app_event['wy-cookie-set'](cookieString)
+        toast('网易云音乐登录成功，已自动保存 Cookie！')
+        handleClose()
+      } catch {
+        if (candidateCookie) lastFailedCookieRef.current = candidateCookie
+        if (notifyIfMissing) {
+          toast('网易云登录态验证未通过，请确认页面已登录成功或稍后重试')
+        }
+      } finally {
+        checkingRef.current = false
+      }
+    },
+    [collectCookies, handleClose]
+  )
+
+  useEffect(() => {
+    if (!visible || !ready) return
+    const timer = setInterval(() => {
+      if (loggedInRef.current) return
+      const cur = currentUrlRef.current
+      if (cur.includes('163.com')) {
+        webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
+      }
+      void extractAndVerifyCookies(cur, false)
+    }, POLL_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [visible, ready, extractAndVerifyCookies])
+
+  const handleNavigationStateChange = useCallback(
+    (navState: WebViewNavigation) => {
+      if (navState.url) currentUrlRef.current = navState.url
+      setLoading(Boolean(navState.loading))
+      if (navState.url && navState.url.includes('163.com')) {
+        void extractAndVerifyCookies(navState.url, false)
+      }
+    },
+    [extractAndVerifyCookies]
+  )
+
+  const handleLoadEnd = useCallback(() => {
+    setLoading(false)
+    const cur = currentUrlRef.current
+    if (cur.includes('163.com')) {
+      webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
+      void extractAndVerifyCookies(cur, false)
+    }
+  }, [extractAndVerifyCookies])
+
+  const handleMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      try {
+        const payload = JSON.parse(event.nativeEvent.data)
+        if (payload?.type === 'wy_doc_cookie' && typeof payload.cookie === 'string') {
+          const url = typeof payload.url === 'string' && payload.url ? payload.url : 'https://music.163.com'
+          if (payload.cookie.trim()) {
+            docCookiesRef.current.set(url, payload.cookie)
+          }
+          void extractAndVerifyCookies(url, false)
+        }
+      } catch {
+        // Ignore unrelated postMessage payloads from page scripts.
+      }
+    },
+    [extractAndVerifyCookies]
+  )
+
+  const handleShouldStartLoad = useCallback((request: { url: string }) => {
+    const decision = classifyWyWebViewNavigation(request.url)
+    if (decision.action === 'block') {
+      if (decision.message) toast(decision.message)
+      return false
+    }
+    return true
+  }, [])
+
+  const handleSwitchMode = useCallback(
+    (nextMode: WyLoginMode) => {
+      if (nextMode === mode && !loadError) return
+      void startFreshSession(nextMode, false)
+    },
+    [mode, loadError, startFreshSession]
+  )
+
+  const handleReload = useCallback(() => {
+    setLoadError('')
+    setLoading(true)
+    if (webViewRef.current) {
+      webViewRef.current.reload()
+    } else {
+      void startFreshSession(mode, false)
+    }
+  }, [mode, startFreshSession])
 
   return (
-    <Modal ref={modalRef} onHide={stopPolling} statusBarPadding={false} bgHide={false}>
-      <View style={[styles.container, { backgroundColor: theme['c-content-background'] }]}>
-        <Header onClose={handleClose} />
-        <WebView
-          ref={webViewRef}
-          source={{ uri: LOGIN_URL }}
-          onMessage={handleMessage}
-          injectedJavaScriptBeforeContentLoaded={injectedJavaScriptBeforeContentLoaded}
-          injectedJavaScript={injectedJavaScript}
-          onNavigationStateChange={handleNavigationStateChange}
-          userAgent="Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-        />
+    <Modal ref={modalRef} onHide={handleModalHide} statusBarPadding={false} bgHide={false}>
+      <View style={[styles.container, { backgroundColor: c.bg }]}>
+        <View
+          style={[
+            styles.header,
+            {
+              height: 52 + statusBarHeight,
+              paddingTop: statusBarHeight,
+              backgroundColor: c.bg,
+              borderBottomColor: c.line,
+            },
+          ]}
+        >
+          <TouchableOpacity onPress={handleClose} style={styles.iconBtn}>
+            <Icon name="chevron-left" size={22} color={c.text} />
+          </TouchableOpacity>
+          <Text size={16} color={c.text} style={{ fontWeight: '700', flex: 1, textAlign: 'center' }}>
+            网易云音乐登录
+          </Text>
+          <View style={styles.headerActions}>
+            <TouchableOpacity onPress={handleReload} style={[styles.smallBtn, { backgroundColor: c.glass }]}>
+              <Text size={12} color={c.text}>
+                刷新
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                webViewRef.current?.injectJavaScript(DOC_COOKIE_BRIDGE_JS)
+                void extractAndVerifyCookies(currentUrlRef.current || activeUrl, true)
+              }}
+              style={[styles.confirmBtn, { backgroundColor: c.accentSoft }]}
+            >
+              <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
+                已完成登录
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={[styles.tabBar, { backgroundColor: c.bg, borderBottomColor: c.line }]}>
+          <View style={styles.tabRow}>
+            {MODE_TABS.map((tab) => {
+              const active = tab.id === mode
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  onPress={() => handleSwitchMode(tab.id)}
+                  style={[
+                    styles.tabPill,
+                    {
+                      backgroundColor: active ? c.accentSoft : c.glass,
+                      borderColor: active ? c.accent : c.line,
+                    },
+                  ]}
+                >
+                  <Text size={12} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+          <Text size={11} color={c.muted} numberOfLines={2}>
+            {activeTab.tip}
+          </Text>
+        </View>
+
+        <View style={styles.webWrap}>
+          {visible && ready ? (
+            <WebView
+              key={sessionKey}
+              ref={webViewRef}
+              source={{ uri: activeUrl }}
+              originWhitelist={['*']}
+              onShouldStartLoadWithRequest={handleShouldStartLoad}
+              onNavigationStateChange={handleNavigationStateChange}
+              onLoadStart={() => {
+                setLoading(true)
+                setLoadError('')
+              }}
+              onLoadEnd={handleLoadEnd}
+              onMessage={handleMessage}
+              onError={(syntheticEvent) => {
+                const desc = syntheticEvent.nativeEvent?.description || '页面加载失败，请检查网络后重试'
+                setLoading(false)
+                setLoadError(desc)
+              }}
+              injectedJavaScriptBeforeContentLoaded={mode === 'mobile' ? NETEASE_MOBILE_TOUCH_PATCH_JS : undefined}
+              injectedJavaScript="true;"
+              javaScriptEnabled
+              javaScriptCanOpenWindowsAutomatically
+              setSupportMultipleWindows={false}
+              sharedCookiesEnabled
+              thirdPartyCookiesEnabled
+              domStorageEnabled
+              mixedContentMode="compatibility"
+              scalesPageToFit={mode === 'web'}
+              setBuiltInZoomControls={mode === 'web'}
+              setDisplayZoomControls={false}
+              userAgent={activeUserAgent}
+            />
+          ) : (
+            <View style={styles.centerBox}>
+              <ActivityIndicator size="small" color={c.accent} />
+              <Text size={12} color={c.muted} style={{ marginTop: 8 }}>
+                正在准备安全登录环境...
+              </Text>
+            </View>
+          )}
+
+          {loading && !loadError && ready ? (
+            <View style={[styles.loadingBar, { backgroundColor: c.card, borderColor: c.line }]}>
+              <ActivityIndicator size="small" color={c.accent} />
+              <Text size={11} color={c.muted} style={{ marginLeft: 6 }}>
+                正在加载登录页面...
+              </Text>
+            </View>
+          ) : null}
+
+          {loadError ? (
+            <View style={[styles.errorOverlay, { backgroundColor: c.bg }]}>
+              <Text size={14} color={c.text} style={{ fontWeight: '700', marginBottom: 6 }}>
+                登录页面加载失败
+              </Text>
+              <Text size={12} color={c.muted} style={{ textAlign: 'center', marginBottom: 14 }}>
+                {loadError}
+              </Text>
+              <View style={styles.errorActions}>
+                <TouchableOpacity onPress={handleReload} style={[styles.retryBtn, { backgroundColor: c.accent }]}>
+                  <Text size={12} color={c.onAccent} style={{ fontWeight: '700' }}>
+                    重新加载
+                  </Text>
+                </TouchableOpacity>
+                {mode !== 'web' ? (
+                  <TouchableOpacity
+                    onPress={() => handleSwitchMode('web')}
+                    style={[styles.retryBtn, { backgroundColor: c.glass }]}
+                  >
+                    <Text size={12} color={c.text}>
+                      切换官网完整版
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+        </View>
       </View>
     </Modal>
-  );
-});
+  )
+})
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    flexDirection: 'column',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  backButton: {
-    padding: 5,
+  iconBtn: {
     width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-});
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  smallBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  confirmBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  tabBar: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  tabPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  webWrap: {
+    flex: 1,
+    position: 'relative',
+  },
+  centerBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingBar: {
+    position: 'absolute',
+    top: 10,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  errorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  retryBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+  },
+})

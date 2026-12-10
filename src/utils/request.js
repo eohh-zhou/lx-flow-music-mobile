@@ -111,10 +111,16 @@ const handleRequestData = async (
     },
     headers
   )
-  if (url.includes('music.163.com')) {
+  if (url.includes('music.163.com') && settingState.setting['common.wy_cookie'] && !headers.cookie && !headers.Cookie) {
     headers.cookie = settingState.setting['common.wy_cookie']
   } else if (url.includes('qq.com') && settingState.setting['common.tx_cookie'] && !headers.cookie && !headers.Cookie) {
     headers.cookie = settingState.setting['common.tx_cookie']
+  }
+  if (
+    options.credentials === undefined &&
+    (headers.cookie || headers.Cookie || url.includes('music.163.com') || url.includes('qq.com'))
+  ) {
+    options.credentials = 'omit'
   }
   options.cache = cache
   if (method.toLocaleLowerCase() === 'post' && !headers['Content-Type']) {

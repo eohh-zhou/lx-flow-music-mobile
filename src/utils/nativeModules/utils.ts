@@ -107,3 +107,13 @@ export const getUiMode = UtilsModule.getUiMode as () => Promise<number>
 
 export const adjustSystemMediaVolume = (direction: 'up' | 'down'): Promise<void> =>
   UtilsModule.adjustSystemMediaVolume(direction)
+
+export const getWebViewCookies = async (urls: string[]): Promise<Record<string, string>> => {
+  if (typeof UtilsModule?.getWebViewCookies !== 'function') return {}
+  return UtilsModule.getWebViewCookies(urls)
+}
+
+export const clearWebViewCookiesForUrls = async (urls: string[]): Promise<boolean> => {
+  if (typeof UtilsModule?.clearWebViewCookiesForUrls !== 'function') return false
+  return UtilsModule.clearWebViewCookiesForUrls(urls)
+}

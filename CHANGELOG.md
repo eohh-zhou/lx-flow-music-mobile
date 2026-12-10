@@ -1,5 +1,14 @@
 # LX Flow Music 安卓版更新日志
 
+## [0.5.1](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.1) - 2026-12-10
+
+### QQ 音乐与网易云音乐登录全面修复
+
+- 新增 Android 原生 WebView 原始 Cookie 读写与按域清理接口，完整保留 `HttpOnly` 的 `qm_keyst`、`qqmusic_key` 与 `MUSIC_U`，避免因特殊字符 Cookie 导致解析崩溃和误删其他平台登录态。
+- 重构 QQ 登录弹窗，默认直达官方 QQ 互联登录页（支持账密登录与扫码），支持一键切换「微信扫码」与「官网完整版」，并补齐轮询检测、多域合并与外部协议拦截。
+- 修复请求层无条件覆写网易云 `headers.cookie` 导致新登录验真永远失败的致命问题，重构网易云登录弹窗支持「手机登录 / 官网完整版」切换、`MUSIC_U` 判据与 `orpheus://` 协议拦截。
+- 修复登录弹窗首次打开竞态，优化设置页账号状态显示与手动粘贴 Cookie 即时保存体验。
+
 ## [0.5.0](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.0) - 2026-12-10
 
 ### 应用内自动更新与正式开源发布
