@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
       android:name=".MainApplication"
@@ -122,5 +125,11 @@
           android:name="android.appwidget.provider"
           android:resource="@xml/widget_music_info" />
       </receiver>
+
+      <!-- Internal Audio Capture Foreground Service for Floating Song Recognizer -->
+      <service
+        android:name=".recognizer.InternalAudioCaptureService"
+        android:exported="false"
+        android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

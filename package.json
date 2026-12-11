@@ -1,11 +1,14 @@
 {
   "name": "lx-flow-music-mobile",
-  "version": "0.5.4",
-  "versionCode": 10,
+  "version": "1.0.0",
+  "versionCode": 11,
   "private": true,
   "scripts": {
     "dev": "react-native run-android --active-arch-only",
     "dev:no-flipper": "set NO_FLIPPER=1 && react-native run-android --active-arch-only",
+    "preview": "powershell -ExecutionPolicy Bypass -File scripts/dev-preview.ps1 -Mode emulator",
+    "preview:rebuild": "powershell -ExecutionPolicy Bypass -File scripts/dev-preview.ps1 -Mode emulator -Rebuild",
+    "preview:device": "powershell -ExecutionPolicy Bypass -File scripts/dev-preview.ps1 -Mode device",
     "start": "react-native start --experimental-debugger",
     "sc": "react-native start --reset-cache",
     "rd": "react-devtools",

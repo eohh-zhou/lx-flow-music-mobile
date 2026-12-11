@@ -2,39 +2,41 @@
 
 <p align="center">
   <a href="https://github.com/eohh-zhou/lx-flow-music-mobile/releases"><img src="https://img.shields.io/github/release/eohh-zhou/lx-flow-music-mobile" alt="Release version"></a>
-  <a href="https://github.com/eohh-zhou/lx-flow-music-mobile/actions/workflows/release.yml"><img src="https://github.com/eohh-zhou/lx-flow-music-mobile/actions/workflows/release.yml/badge.svg" alt="Build status"></a>
+  <a href="https://github.com/eohh-zhou/lx-flow-music-mobile/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/eohh-zhou/lx-flow-music-mobile/release.yml" alt="Build status"></a>
 </p>
 
-<p align="center">基于 LX Music → LX-N Music → LX-X Music 公开源码继续开发的 Android 音乐客户端，当前最新版本为 <strong>v0.5.0</strong>。与 <a href="https://github.com/eohh-zhou/lx-flow-music-desktop">LX Flow Music 桌面版</a> 配套使用，支持应用内检查更新、WebDAV（坚果云）同步、Google Drive 同步、本地音乐库、听歌统计与自定义主题。</p>
+<p align="center">基于 LX Music → LX-N Music → LX-X Music 公开源码继续开发的 Android 音乐客户端，当前最新版本为 <strong>v1.0.0</strong>。与 <a href="https://github.com/eohh-zhou/lx-flow-music-desktop">LX Flow Music 桌面版</a> 配套使用，支持双引擎与手机内录悬浮球听歌识曲、沉浸式个人主页装扮、QQ / 网易云在线歌单、WebDAV（坚果云）与 Google Drive 云端同步以及应用内自动更新。</p>
 
-## v0.5.0 更新亮点
+## v1.0.0 更新亮点
 
-- **应用内自动更新与开源自动构建**：支持在「设置 → 软件更新」中开启启动自动检查更新、手动检查更新、查看更新日志并自动下载匹配设备 CPU 架构的 APK 一键安装；内置 GitHub Raw、jsDelivr 多节点 CDN 镜像与 GitHub Releases API 兜底。
-- **WebDAV 同步优化（适配坚果云）**：新增「填入坚果云模板」一键快捷配置，支持输入即时保存与首尾空格自动清洗，与 [LX Flow Music 桌面版](https://github.com/eohh-zhou/lx-flow-music-desktop)（v3.5.1+）通过 `/LX_Music/playlists.json` 无缝互通。
-- **正式签名发布**：通过 GitHub Actions 使用专属正式签名密钥构建发布全部架构安装包，后续升级均可直接在应用内覆盖安装，保留本地数据。
+- **手机内录识曲与全局悬浮识曲球（Android 10+）**：支持直接识别手机内部声音并在刷短视频时通过桌面悬浮球一键识曲，内录与麦克风双模式均内置免费免 Key 的网易云 AFP + Shazam 双引擎并发识别。
+- **黄金三栏导航与全屏沉浸式「我的」主页**：底部精简为「发现 / 乐库 / 我的」，重塑乐库页视觉；全新沉浸式「我的」页支持从相册自定义头像与主页背景、5 套内置氛围背景以及歌单内多关键词实时搜索。
+- **QQ 音乐风格歌曲拖拽排序**：歌单内支持拖拽手柄上下调序、边缘自动滚屏与一键置顶。
+- **`flac24bit` 音质补全与防串歌兜底**：补齐手机端 `flac24bit` 音质支持，自动拦截第三方音源的酷我跨平台串歌返回，并修复换源空歌手名误匹配问题。
 
 ## 下载与安装
 
-请从 [GitHub Releases](https://github.com/eohh-zhou/lx-flow-music-mobile/releases) 下载对应架构的安装包（当前版本：[v0.5.0](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.0)）：
+请从 [GitHub Releases](https://github.com/eohh-zhou/lx-flow-music-mobile/releases) 下载对应架构的安装包（当前版本：[v1.0.0](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v1.0.0)）：
 
 | 安装包文件名 | 适用设备 |
 | --- | --- |
-| `lx-flow-music-mobile-v0.5.0-arm64-v8a.apk` | **推荐**。绝大多数现代 64 位安卓手机与平板。 |
-| `lx-flow-music-mobile-v0.5.0-armeabi-v7a.apk` | 较老的 32 位 ARM 安卓设备。 |
-| `lx-flow-music-mobile-v0.5.0-x86_64.apk` / `x86.apk` | 安卓模拟器或 x86 架构平板。 |
-| `lx-flow-music-mobile-v0.5.0-universal.apk` | 包含全部架构的通用包，不确定架构时选此包。 |
+| `lx-flow-music-mobile-v1.0.0-arm64-v8a.apk` | **推荐**。绝大多数现代 64 位安卓手机与平板。 |
+| `lx-flow-music-mobile-v1.0.0-armeabi-v7a.apk` | 较老的 32 位 ARM 安卓设备。 |
+| `lx-flow-music-mobile-v1.0.0-x86_64.apk` / `x86.apk` | 安卓模拟器或 x86 架构平板。 |
+| `lx-flow-music-mobile-v1.0.0-universal.apk` | 包含全部架构的通用包，不确定架构时选此包。 |
 
-> **首次从测试签名版升级提醒**：如果手机此前安装过测试签名版本（v0.4.0 及以下），请先使用 WebDAV 同步或本地备份保存歌单，卸载旧版后再安装 v0.5.0 正式签名版；此后所有新版本均可在「设置 → 软件更新」内直接覆盖更新。
+> **升级提醒**：已安装 `v0.5.0` 及以上正式签名版的用户可直接在「设置 → 软件更新」内一键下载覆盖升级，保留全部本地数据。如果此前安装过 `v0.4.0` 及以下测试签名版，请先通过 WebDAV 或本地备份保存歌单后卸载重装。
 
 ## 核心功能
 
-- **四栏底部导航**：固定为「发现 / 本地 / 在线 / 我的」，发现页顶部固定搜索入口，四个主页保留滚动位置，横屏保持相同四栏结构。
-- **WebDAV 云端同步（坚果云 / 标准 WebDAV）**：在「设置 → 设备与云同步 → WebDAV 同步」填入坚果云地址（`https://dav.jianguoyun.com/dav/`）、注册邮箱与第三方应用密码，同步路径保持 `/LX_Music/` 即可与电脑版歌单互通。
-- **Google Drive 云端同步**：支持 v1 版本化协议、冲突选择与历史版本恢复；桌面端与手机端需使用同一个 Google Cloud 项目并登录同一 Google 账号。
-- **本地音乐与下载**：汇总已导入设备音频与已完成下载并按路径去重，支持文件夹导入与播放全部。
-- **外观与体验**：内置「听流 · 玫瑰」等多套深浅色主题、自定义主题配色编辑与分享、可调悬浮播放器、按实际播放进度统计的收听时长与跨分类设置搜索。
+- **黄金三栏底部导航**：固定为「发现 / 乐库 / 我的」，顶部固定搜索与识曲入口，支持横屏自适应与滚动位置记忆。
+- **双引擎与手机内录听歌识曲**：内置网易云 AFP + Shazam 双引擎，支持环境收音、Android 10+ 手机内录识别与全局悬浮识曲球，一键联动全音源播放与收藏。
+- **双平台在线账号歌单**：支持 QQ 音乐与网易云音乐单手机直接登录、折叠展开歌单浏览与首曲专辑封面图标加载。
+- **WebDAV 云端同步（坚果云 / 标准 WebDAV）**：在「设置 → 设备与云同步 → WebDAV 同步」填入坚果云模板与第三方应用密码，同步路径保持 `/LX_Music/` 即可与桌面版（v3.5.1+）无缝互通。
+- **Google Drive 云端同步**：支持 v1 版本化协议、冲突选择与历史版本恢复。
+- **沉浸式个人主页与本地音乐**：支持自定义头像、壁纸与状态，支持本地歌单拖拽排序与歌单内实时搜索，本地与下载按路径去重并支持文件夹导入。
 
-## 本地构建与测试
+## 本地构建与实时预览
 
 要求 Node.js 20+、JDK 17、Android SDK 35 / Build Tools 35.0.0、NDK 26.1.10909125、CMake 3.22.1。将 SDK 路径写入 `android/local.properties`（`sdk.dir=...`），或设置 `ANDROID_HOME`。
 
@@ -42,6 +44,7 @@
 npm ci --ignore-scripts --legacy-peer-deps
 npm run postinstall
 npm test
+npm run preview
 cd android
 ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=4
 ```

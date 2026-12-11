@@ -51,7 +51,7 @@ export default () => {
   // Keep the primary pages mounted so tab switches retain queries and list position.
   // Secondary pages unmount to release network requests, timers and back handlers.
   const [visited, setVisited] = useState<NAV_ID_Type[]>([])
-  const persistent = ['nav_home', 'nav_local', 'nav_online', 'nav_mine', 'nav_search'].includes(id)
+  const persistent = ['nav_home', 'nav_online', 'nav_mine', 'nav_search'].includes(id)
   useEffect(() => {
     if (persistent) setVisited((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }, [id, persistent])

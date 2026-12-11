@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import listState from '@/store/list/state'
 import settingState from '@/store/setting/state'
@@ -11,7 +11,6 @@ import {
   handleShare,
   handleShowMusicSourceDetail,
   handleUpdateMusicInfo,
-  handleUpdateMusicPosition,
 } from './listAction'
 import List, { type ListType } from './List'
 import ListMusicAdd, {
@@ -26,7 +25,7 @@ import ActiveList, { type ActiveListType } from './ActiveList'
 import MultipleModeBar, { type SelectMode, type MultipleModeBarType } from './MultipleModeBar'
 import ListSearchBar, { type ListSearchBarType } from './ListSearchBar'
 import ListMusicSearch, { type ListMusicSearchType } from './ListMusicSearch'
-import MusicPositionModal, { type MusicPositionModalType } from './MusicPositionModal'
+import MusicReorderView from './MusicReorderView'
 import MetadataEditModal, {
   type MetadataEditType,
   type MetadataEditProps,
@@ -48,7 +47,7 @@ export default () => {
   const listSearchBarRef = useRef<ListSearchBarType>(null)
   const listMusicAddRef = useRef<ListMusicAddType>(null)
   const listMusicMultiAddRef = useRef<ListAddMultiType>(null)
-  const musicPositionModalRef = useRef<MusicPositionModalType>(null)
+  const [reorderTarget, setReorderTarget] = useState<{ listId: string; focusMusicId?: string } | null>(null)
   let musicDownloadModalRef = null
   if (settingState.setting['download.enable']) {
     musicDownloadModalRef = useRef<MusicDownloadModalType>(null)
@@ -194,6 +193,14 @@ export default () => {
     handleUpdateMusicInfo(selectedInfoRef.current.listId, selectedInfoRef.current.musicInfo, info)
   }, [])
 
+  const handleOpenReorder = useCallback((listId: string, focusMusicId?: string) => {
+    hancelExitSelect()
+    if (isShowSearchBarModeBar.current) {
+      handleExitSearch()
+    }
+    setReorderTarget({ listId, focusMusicId })
+  }, [hancelExitSelect, handleExitSearch])
+
   return (
     <View style={styles.container}>
       <View style={{ zIndex: 2 }}>
@@ -203,6 +210,7 @@ export default () => {
           onScrollToTop={hancelScrollToTop}
           showCover={showCover}
           onToggleView={handleToggleView}
+          onStartReorder={() => handleOpenReorder(listState.activeListId)}
         />
         <MultipleModeBar
           ref={multipleModeBarRef}
@@ -230,18 +238,13 @@ export default () => {
       </View>
       <ListMusicAdd ref={listMusicAddRef} onAdded={hancelExitSelect} />
       <ListMusicMultiAdd ref={listMusicMultiAddRef} onAdded={hancelExitSelect} />
-      <MusicPositionModal
-        ref={musicPositionModalRef}
-        onUpdatePosition={(info, postion) => {
-          handleUpdateMusicPosition(
-            postion,
-            info.listId,
-            info.musicInfo,
-            info.selectedList,
-            hancelExitSelect
-          )
-        }}
-      />
+      {reorderTarget ? (
+        <MusicReorderView
+          listId={reorderTarget.listId}
+          focusMusicId={reorderTarget.focusMusicId}
+          onClose={() => setReorderTarget(null)}
+        />
+      ) : null}
       {musicDownloadModalRef && (
         <MusicDownloadModal ref={musicDownloadModalRef} onDownloadInfo={(info) => {}} />
       )}
@@ -271,7 +274,7 @@ export default () => {
         onAdd={handleAddMusic}
         onMove={handleMoveMusic}
         onEditMetadata={handleEditMetadata}
-        onChangePosition={(info) => musicPositionModalRef.current?.show(info)}
+        onChangePosition={(info) => handleOpenReorder(info.listId, info.musicInfo.id)}
         onToggleSource={(info) => musicToggleModalRef.current?.show(info)}
         onArtistDetail={handleShowArtist}
         onAlbumDetail={handleShowAlbum}

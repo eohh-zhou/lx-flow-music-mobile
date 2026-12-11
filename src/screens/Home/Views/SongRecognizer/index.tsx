@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   BackHandler,
   Easing,
   ScrollView,
@@ -26,10 +27,19 @@ import { confirmDialog, toast } from '@/utils/tools'
 import {
   captureAudioSnapshot,
   isAudioRecognizerAvailable,
+  isInternalAudioCaptureSupportedInBinary,
   startAudioCapture,
   stopAudioCapture,
   subscribeAudioLevel,
 } from '@/utils/nativeModules/audioRecognizer'
+import {
+  disableFloatingInternalRecognizer,
+  enableFloatingInternalRecognizer,
+  refreshFloatingCapabilities,
+  setFloatingEngineMode,
+  startFloatingRecognition,
+  useFloatingRecognizerState,
+} from '@/core/songRecognizer/floatingController'
 import { decodePcm16LeBase64 } from '@/core/songRecognizer/fft'
 import {
   formatOffsetTime,
@@ -97,7 +107,10 @@ export default () => {
   const [results, setResults] = useState<RecognizedTrack[]>([])
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [resolvingAction, setResolvingAction] = useState<string | null>(null)
+  const [floatingBusy, setFloatingBusy] = useState(false)
   const [history, setHistory] = useState<RecognitionHistoryItem[]>(() => getCachedRecognitionHistory())
+  const floatingState = useFloatingRecognizerState()
+  const lastAppliedFloatingTsRef = useRef(0)
 
   const sessionIdRef = useRef(0)
   const isListeningRef = useRef(false)
@@ -190,10 +203,42 @@ export default () => {
     }
   }, [])
 
+  // Keep floating recognizer engine mode synced with page selection
+  useEffect(() => {
+    setFloatingEngineMode(engineMode)
+  }, [engineMode])
+
+  // Refresh overlay/projection state when returning from Android permission settings
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        void refreshFloatingCapabilities()
+      }
+    })
+    return () => sub.remove()
+  }, [])
+
+  // Surface latest song recognized via floating internal-audio bubble directly into result card
+  useEffect(() => {
+    if (
+      floatingState.lastRecognizedAt > 0 &&
+      floatingState.lastRecognizedAt !== lastAppliedFloatingTsRef.current &&
+      floatingState.lastTracks.length > 0
+    ) {
+      lastAppliedFloatingTsRef.current = floatingState.lastRecognizedAt
+      setResults(floatingState.lastTracks)
+      setSelectedIdx(0)
+      setPhase('success')
+      setStatusText('悬浮内录识别成功')
+      setHintText(`共匹配到 ${floatingState.lastTracks.length} 个候选结果`)
+      setErrorMsg('')
+    }
+  }, [floatingState.lastRecognizedAt, floatingState.lastTracks])
+
   // Subscribe to native microphone RMS audio levels
   useEffect(() => {
     const unsub = subscribeAudioLevel((ev) => {
-      if (!isListeningRef.current) return
+      if (!isListeningRef.current || ev.source === 'internal') return
       const nextLevel = Math.max(0, Math.min(1, Number(ev.level) || 0))
       const peak = Math.max(0, Math.min(1, Number(ev.peak) || 0))
       if (peak > maxPeakRef.current) maxPeakRef.current = peak
@@ -467,6 +512,45 @@ export default () => {
     })
   }, [])
 
+  const handleToggleFloatingInternal = useCallback(async () => {
+    if (floatingBusy) return
+    if (floatingState.overlayVisible && floatingState.projectionActive) {
+      setFloatingBusy(true)
+      try {
+        await disableFloatingInternalRecognizer()
+        toast('已关闭悬浮内录识曲')
+      } finally {
+        setFloatingBusy(false)
+      }
+      return
+    }
+
+    if (!isInternalAudioCaptureSupportedInBinary()) {
+      toast('当前安装包未包含手机内录模块，请更新到最新版本后使用')
+      return
+    }
+    if (!floatingState.supported) {
+      toast('手机内录识曲需要 Android 10 及以上系统')
+      return
+    }
+
+    setFloatingBusy(true)
+    try {
+      const outcome = await enableFloatingInternalRecognizer()
+      if (outcome === 'needs_overlay_permission') {
+        toast('请先在系统设置中开启「显示在其他应用上层」权限，返回后再点一次即可')
+      } else if (outcome === 'cancelled') {
+        toast('已取消内录授权')
+      } else if (outcome === 'started') {
+        toast('悬浮识曲球已开启，切到短视频 App 点悬浮球即可识别')
+      }
+    } catch (err: any) {
+      toast(err?.message || '开启悬浮内录识曲失败')
+    } finally {
+      setFloatingBusy(false)
+    }
+  }, [floatingBusy, floatingState.overlayVisible, floatingState.projectionActive, floatingState.supported])
+
   const renderPulseRing = (animVal: Animated.Value, key: string) => {
     const scale = animVal.interpolate({ inputRange: [0, 1], outputRange: [1, 2.25] })
     const opacity = animVal.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0.42, 0] })
@@ -630,6 +714,136 @@ export default () => {
               </Text>
             </TouchableOpacity>
           ) : null}
+        </View>
+
+        {/* 刷短视频专用：手机内录悬浮球识曲卡片 */}
+        <View style={[styles.floatingCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+          <View style={styles.floatingHead}>
+            <View style={[styles.floatingIconWrap, { backgroundColor: c.accentSoft }]}>
+              <SvgIcon name="landscape-immersion" size={20} color={c.accent} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text size={15} color={c.text} style={{ fontWeight: '700' }}>
+                  悬浮内录识曲
+                </Text>
+                <View
+                  style={[
+                    styles.floatingStatusPill,
+                    {
+                      backgroundColor:
+                        floatingState.overlayVisible && floatingState.projectionActive
+                          ? 'rgba(16, 185, 129, 0.14)'
+                          : c.card,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.floatingDot,
+                      {
+                        backgroundColor:
+                          floatingState.overlayVisible && floatingState.projectionActive
+                            ? '#10B981'
+                            : c.muted,
+                      },
+                    ]}
+                  />
+                  <Text
+                    size={10}
+                    color={
+                      floatingState.overlayVisible && floatingState.projectionActive
+                        ? '#10B981'
+                        : c.muted
+                    }
+                    style={{ fontWeight: '600' }}
+                  >
+                    {floatingState.isListening
+                      ? '内录识别中'
+                      : floatingState.overlayVisible && floatingState.projectionActive
+                        ? '运行中'
+                        : '刷短视频专用'}
+                  </Text>
+                </View>
+              </View>
+              <Text size={11} color={c.muted} numberOfLines={2}>
+                直接捕获手机内部播放的音频，刷抖音 / B 站 / 小红书时戴耳机也能点悬浮球识曲
+              </Text>
+            </View>
+          </View>
+
+          {floatingState.statusMessage ? (
+            <Text size={11} color={c.accent} numberOfLines={2} style={{ marginTop: -2 }}>
+              {floatingState.statusMessage}
+            </Text>
+          ) : null}
+
+          <View style={styles.floatingBtnRow}>
+            <TouchableOpacity
+              activeOpacity={0.84}
+              disabled={floatingBusy}
+              onPress={() => {
+                void handleToggleFloatingInternal()
+              }}
+              style={[
+                styles.floatingPrimaryBtn,
+                {
+                  backgroundColor:
+                    floatingState.overlayVisible && floatingState.projectionActive
+                      ? c.card
+                      : c.accent,
+                  borderColor:
+                    floatingState.overlayVisible && floatingState.projectionActive
+                      ? c.line
+                      : c.accent,
+                },
+              ]}
+            >
+              {floatingBusy ? (
+                <ActivityIndicator
+                  size="small"
+                  color={
+                    floatingState.overlayVisible && floatingState.projectionActive
+                      ? c.text
+                      : c.onAccent
+                  }
+                />
+              ) : (
+                <Text
+                  size={13}
+                  color={
+                    floatingState.overlayVisible && floatingState.projectionActive
+                      ? c.text
+                      : c.onAccent
+                  }
+                  style={{ fontWeight: '700' }}
+                >
+                  {floatingState.overlayVisible && floatingState.projectionActive
+                    ? '关闭悬浮识曲球'
+                    : '开启悬浮内录识曲'}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            {floatingState.overlayVisible && floatingState.projectionActive ? (
+              <TouchableOpacity
+                activeOpacity={0.84}
+                disabled={floatingState.isListening}
+                onPress={() => {
+                  void startFloatingRecognition()
+                }}
+                style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
+              >
+                <Text size={13} color={c.accent} style={{ fontWeight: '700' }}>
+                  {floatingState.isListening ? '识别中…' : '立即内录'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <Text size={10} color={c.muted} style={{ lineHeight: 15 }}>
+            需 Android 10+ 且开启悬浮窗与内录授权；极少数主动禁止系统内录的应用可切回外放麦克风识别。
+          </Text>
         </View>
 
         {/* 识别结果高亮卡片 */}
@@ -1070,5 +1284,56 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
     paddingHorizontal: 16,
     alignItems: 'center',
+  },
+  floatingCard: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 15,
+    gap: 11,
+  },
+  floatingHead: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 11,
+  },
+  floatingIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatingStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  floatingDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  floatingBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  floatingPrimaryBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  floatingSecondaryBtn: {
+    minHeight: 42,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })

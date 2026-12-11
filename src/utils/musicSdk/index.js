@@ -136,7 +136,7 @@ export const findMusic = async (musicInfo) => {
   const isEqualsInterval = (intv) => Math.abs((fInterval || intv) - (intv || fInterval)) < 5
   const isIncludesName = (name) => fMusicName.includes(name) || name.includes(fMusicName)
   const isIncludesSinger = (singer) =>
-    fSinger ? fSinger.includes(singer) || singer.includes(fSinger) : true
+    fSinger ? Boolean(singer) && (fSinger.includes(singer) || singer.includes(fSinger)) : true
   const isEqualsAlbum = (album) => (fAlbumName ? fAlbumName == album : true)
 
   const result = lists

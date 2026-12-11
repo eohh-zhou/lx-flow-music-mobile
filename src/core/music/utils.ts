@@ -12,6 +12,7 @@ import { requestMsg } from '@/utils/message'
 import BackgroundTimer from 'react-native-background-timer'
 import { apis } from '@/utils/musicSdk/api-source'
 import wySdk from '@/utils/musicSdk/wy';
+import { isSuspiciousCrossPlatformAudioUrl, pickKuwoRetryQuality } from './sourceGuard'
 
 const getOtherSourcePromises = new Map()
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
@@ -239,9 +240,9 @@ export const getOnlineOtherSourcePicByLocal = async (
   })
 }
 
-export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k'] as const
+export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k'] as const
 type TryQualityType = (typeof TRY_QUALITYS_LIST)[number]
-export const QUALITY_RANK: readonly LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k'];
+export const QUALITY_RANK: readonly LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k', '128k'];
 
 export const getPlayQuality = (
   preferredQuality: LX.Quality,
@@ -313,7 +314,7 @@ export const getOnlineOtherSourceMusicUrl = async ({
   if (!musicInfo || !itemQuality) throw new Error(global.i18n.t('toggle_source_failed'))
 
   const cachedUrl = await getStoreMusicUrl(musicInfo, itemQuality)
-  if (cachedUrl && !isRefresh)
+  if (cachedUrl && !isRefresh && !isSuspiciousCrossPlatformAudioUrl(musicInfo.source, cachedUrl))
     return { url: cachedUrl, musicInfo, quality: itemQuality, isFromCache: true }
 
   let reqPromise
@@ -328,8 +329,25 @@ export const getOnlineOtherSourceMusicUrl = async ({
   // retryedSource.includes(musicInfo.source)
 
   return reqPromise
-    .then(({ url, type }: { url: string; type: LX.Quality }) => {
-      return { musicInfo, url, quality: type, isFromCache: false }
+    .then(async ({ url, type }: { url: string; type: LX.Quality }) => {
+      if (isSuspiciousCrossPlatformAudioUrl(musicInfo!.source, url)) {
+        const retryQuality = pickKuwoRetryQuality(
+          type,
+          musicInfo!.meta._qualitys,
+          global.lx.qualityList?.[musicInfo!.source]
+        )
+        if (retryQuality) {
+          const retryRes = await musicSdk[musicInfo!.source].getMusicUrl(
+            toOldMusicInfo(musicInfo!),
+            retryQuality
+          ).promise
+          if (!isSuspiciousCrossPlatformAudioUrl(musicInfo!.source, retryRes.url)) {
+            return { musicInfo: musicInfo!, url: retryRes.url, quality: retryRes.type, isFromCache: false }
+          }
+        }
+        throw new Error('酷我音源返回跨平台串歌链接，正在尝试其他音源')
+      }
+      return { musicInfo: musicInfo!, url, quality: type, isFromCache: false }
     })
     .catch((err: any) => {
       if (err.message == requestMsg.tooManyRequests) throw err
@@ -380,7 +398,24 @@ export const handleGetOnlineMusicUrl = async ({
     reqPromise = Promise.reject(err)
   }
   return reqPromise
-    .then(({ url, type }: { url: string; type: LX.Quality }) => {
+    .then(async ({ url, type }: { url: string; type: LX.Quality }) => {
+      if (isSuspiciousCrossPlatformAudioUrl(musicInfo.source, url)) {
+        const retryQuality = pickKuwoRetryQuality(
+          type,
+          musicInfo.meta._qualitys,
+          global.lx.qualityList?.[musicInfo.source]
+        )
+        if (retryQuality) {
+          const retryRes = await musicSdk[musicInfo.source].getMusicUrl(
+            toOldMusicInfo(musicInfo),
+            retryQuality
+          ).promise
+          if (!isSuspiciousCrossPlatformAudioUrl(musicInfo.source, retryRes.url)) {
+            return { musicInfo, url: retryRes.url, quality: retryRes.type, isFromCache: false }
+          }
+        }
+        throw new Error('酷我音源返回跨平台串歌链接，正在自动换源')
+      }
       return { musicInfo, url, quality: type, isFromCache: false }
     })
     .catch(async (err: any) => {

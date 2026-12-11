@@ -1,40 +1,71 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ScrollView, StyleSheet, View, TouchableOpacity } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BackHandler, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import FlowIcon from '@/components/common/FlowIcon'
 import { Icon } from '@/components/common/Icon'
-import { SvgIcon } from '@/components/common/SvgIcon'
 import { useFlowColors } from '@/theme/flow'
+import { useTheme } from '@/store/theme/hook'
+import { useStatusbarHeight } from '@/store/common/hook'
+import { useSettingValue } from '@/store/setting/hook'
+import { useWyFollowedArtists, useWySubscribedAlbums } from '@/store/user/hook'
 import { setNavActiveId } from '@/core/common'
 import { setActiveList } from '@/core/list'
 import { openSettingSection } from '@/core/flowNavigation'
 import { getListeningStats, initListeningStats, onListeningStats } from '@/core/player/listeningStats'
-import { buildListeningArchive } from '@/core/player/listeningArchive'
+import { useUserProfile } from '@/core/userProfile'
+import { getCachedAccountPlaylists } from '@/utils/accountPlaylists'
+import commonState from '@/store/common/state'
+import { type ListInfoItem } from '@/store/songlist/state'
+import SonglistDetail from '../../../SonglistDetail'
 import ListNameEdit, { type ListNameEditType } from '../Mylist/MyList/ListNameEdit'
-import { ActionRows, SectionTitle, styles } from './components'
+import AccountPlaylistSection from './AccountPlaylistSection'
+import MineBackdrop from './MineBackdrop'
+import MinePlaylistSearchModal from './MinePlaylistSearchModal'
+import ProfileEditModal from './ProfileEditModal'
 import useLibrarySnapshot from './useLibrarySnapshot'
 
-type LocalGroupTab = 'all' | 'own'
+type MainTab = 'music' | 'online' | 'tools'
+type LocalFilter = 'all' | 'own'
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 }
 
 export default () => {
+  const theme = useTheme()
   const c = useFlowColors()
-  const { lists, counts, covers, error, refresh } = useLibrarySnapshot()
+  const statusbarHeight = useStatusbarHeight()
+  const profile = useUserProfile()
+  const { lists, songsByListId, counts, covers, localTracks, error, refresh } = useLibrarySnapshot()
+  const followedArtists = useWyFollowedArtists()
+  const subscribedAlbums = useWySubscribedAlbums()
+  const wyCookie = useSettingValue('common.wy_cookie')
+  const txCookie = useSettingValue('common.tx_cookie')
+  const wyOn = Boolean(wyCookie && wyCookie.trim().length > 10)
+  const txOn = Boolean(txCookie && txCookie.trim().length > 10)
+
   const createRef = useRef<ListNameEditType>(null)
-  const scrollRef = useRef<ScrollView>(null)
+  const [mainTab, setMainTab] = useState<MainTab>('music')
+  const [localFilter, setLocalFilter] = useState<LocalFilter>('all')
+  const [playlistsExpanded, setPlaylistsExpanded] = useState(true)
+  const [editVisible, setEditVisible] = useState(false)
+  const [searchVisible, setSearchVisible] = useState(false)
   const [statsTick, setStatsTick] = useState(0)
-  const [playlistsExpanded, setPlaylistsExpanded] = useState(false)
-  const [localGroupTab, setLocalGroupTab] = useState<LocalGroupTab>('all')
-  const playlistSectionY = useRef(0)
+  const [selectedPlaylist, setSelectedPlaylist] = useState<ListInfoItem | null>(null)
+  const selectedRef = useRef<ListInfoItem | null>(null)
+  selectedRef.current = selectedPlaylist
 
   useEffect(() => {
     void initListeningStats().then(() => setStatsTick((t) => t + 1)).catch(() => {})
     return onListeningStats(() => setStatsTick((t) => t + 1))
   }, [])
 
-  const monthStats = useMemo(() => buildListeningArchive(getListeningStats(), 'month'), [statsTick])
+  const totalHoursText = useMemo(() => {
+    const ledger = getListeningStats()
+    const totalSec = Object.values(ledger).reduce((sum, day) => sum + (day?.seconds ?? 0), 0)
+    const hours = totalSec / 3600
+    return hours >= 100 ? String(Math.round(hours)) : hours.toFixed(1)
+  }, [statsTick])
+
   const ownLists = useMemo(
     () => lists.filter((list) => list.id !== 'default' && list.id !== 'love'),
     [lists]
@@ -43,402 +74,809 @@ export default () => {
     const loveList = lists.find((list) => list.id === 'love')
     const defaultList = lists.find((list) => list.id === 'default')
     return [
-      ...(loveList ? [loveList] : []),
       ...ownLists,
+      ...(loveList ? [loveList] : []),
       ...(defaultList ? [defaultList] : []),
     ]
   }, [lists, ownLists])
 
-  const visibleLocalLists = localGroupTab === 'own' ? ownLists : orderedLocalLists
-  const headerCover = useMemo(() => {
+  const visibleLocalLists = localFilter === 'own' ? ownLists : orderedLocalLists
+  const fallbackAvatar = useMemo(() => {
     for (const item of orderedLocalLists) {
       if (covers[item.id]) return covers[item.id]
     }
     return ''
   }, [orderedLocalLists, covers])
 
+  const displayAvatar = profile.avatarPath || fallbackAvatar
+  const sheetBg = c.dark ? c.surface : '#FFFFFF'
+  const platformBadge =
+    txOn && wyOn ? 'QQ · 网易云' : txOn ? 'QQ 音乐' : wyOn ? '网易云' : 'LX Flow'
+
+  const cachedOnlinePlaylists = useMemo(() => {
+    if (!searchVisible) return []
+    const tx = txOn ? getCachedAccountPlaylists('tx', txCookie.trim()) ?? [] : []
+    const wy = wyOn ? getCachedAccountPlaylists('wy', wyCookie.trim()) ?? [] : []
+    return [...tx, ...wy]
+  }, [searchVisible, txOn, wyOn, txCookie, wyCookie])
+
   const openList = (id: string) => {
     setActiveList(id)
     setNavActiveId('nav_love')
   }
 
-  const expandLocalPlaylists = () => {
-    setLocalGroupTab('all')
-    setPlaylistsExpanded(true)
-    scrollRef.current?.scrollTo({ y: Math.max(playlistSectionY.current - 12, 0), animated: true })
-  }
+  const handleOpenPlaylist = useCallback((info: ListInfoItem) => {
+    setSelectedPlaylist(info)
+  }, [])
+
+  const handleCloseDetail = useCallback(() => {
+    setSelectedPlaylist(null)
+  }, [])
+
+  useEffect(() => {
+    const onBackPress = () => {
+      if (!selectedRef.current) return false
+      if (commonState.componentIds.length > 1) return false
+      if (commonState.navActiveId !== 'nav_mine') return false
+      setSelectedPlaylist(null)
+      return true
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress)
+    return () => sub.remove()
+  }, [])
 
   return (
-    <>
-      <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} contentContainerStyle={styles.page}>
-        {/* 听歌档案互动概览卡 */}
-        <TouchableOpacity
-          activeOpacity={0.82}
-          accessibilityRole="button"
-          accessibilityLabel="打开听歌档案"
-          onPress={() => setNavActiveId('nav_listening')}
-          style={{
-            padding: 16,
-            borderRadius: 20,
-            backgroundColor: c.glass,
-            borderColor: c.glassLine,
-            borderWidth: 0.5,
-            gap: 12,
-          }}
-        >
-          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-            <View
-              style={{
-                width: 46,
-                height: 46,
-                borderRadius: 15,
-                backgroundColor: c.accentSoft,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <SvgIcon name="chart" size={22} color={c.accent} />
-            </View>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text size={17} color={c.text} style={styles.bold}>
-                我的听歌档案
-              </Text>
-              <Text size={11} color={c.muted}>
-                {counts.love == null
-                  ? error
-                    ? '暂时无法读取收藏数量'
-                    : '正在读取音乐收藏…'
-                  : `${counts.love} 首喜欢 · ${ownLists.length} 个自建歌单`}
-              </Text>
-            </View>
-            <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: c.accentSoft }}>
-              <Text size={11} color={c.accent} style={{ fontWeight: '700' }}>
-                分享海报 ›
-              </Text>
-            </View>
-          </View>
+    <View style={{ flex: 1, backgroundColor: sheetBg }}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+        contentContainerStyle={mineStyles.scrollContent}
+      >
+        {/* 网易云新版风格：全屏沉浸式顶部背景 + 居中头像/昵称/数据 + 半透明暗色快捷条 */}
+        <View style={[mineStyles.heroWrap, { paddingTop: statusbarHeight + 6 }]}>
+          <MineBackdrop bgPath={profile.bgPath} bgPreset={profile.bgPreset} />
 
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {[
-              { value: `${monthStats.hoursText}h`, label: '本月收听' },
-              { value: `${monthStats.activeDays} 天`, label: '活跃天数' },
-              { value: `${monthStats.uniqueTracks} 首`, label: '本月听过' },
-            ].map((item) => (
-              <View
-                key={item.label}
-                style={{
-                  flex: 1,
-                  paddingVertical: 8,
-                  paddingHorizontal: 10,
-                  borderRadius: 12,
-                  backgroundColor: c.card,
-                }}
-              >
-                <Text size={15} color={c.text} style={{ fontWeight: '700', fontVariant: ['tabular-nums'] }}>
-                  {item.value}
-                </Text>
-                <Text size={10} color={c.muted} style={{ marginTop: 2 }}>
-                  {item.label}
-                </Text>
-              </View>
-            ))}
-          </View>
-        </TouchableOpacity>
-
-        {error && (
-          <TouchableOpacity
-            accessibilityRole="button"
-            onPress={() => {
-              void refresh()
-            }}
-            style={{ minHeight: 44, justifyContent: 'center' }}
-          >
-            <Text color={c.accent}>曲库读取失败，点击重试</Text>
-          </TouchableOpacity>
-        )}
-
-        <View style={{ flexDirection: 'row', paddingVertical: 14 }}>
-          {[
-            { title: '我喜欢', icon: 'love', press: () => openList('love') },
-            { title: '最近播放', icon: 'music_time', press: () => setNavActiveId('nav_play_history') },
-            { title: '关注歌手', icon: 'svg:artist', press: () => setNavActiveId('nav_followed_artists') },
-            { title: '收藏专辑', icon: 'svg:album-disc', press: () => setNavActiveId('nav_subscribed_albums') },
-          ].map((item) => (
+          {/* 顶部悬浮功能栏 */}
+          <View style={mineStyles.topBar}>
             <TouchableOpacity
-              key={item.title}
+              activeOpacity={0.75}
+              hitSlop={HIT_SLOP}
               accessibilityRole="button"
-              onPress={item.press}
-              style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 62 }}
+              accessibilityLabel="打开侧边菜单"
+              onPress={() => global.app_event.changeMenuVisible(true)}
+              style={mineStyles.topIconBtn}
             >
-              <FlowIcon name={item.icon} size={23} color={c.accent} />
-              <Text size={11} color={c.text}>
-                {item.title}
+              <Icon name="menu" rawSize={21} color="#FFFFFF" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.78}
+              hitSlop={HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel="编辑个人状态"
+              onPress={() => setEditVisible(true)}
+              style={mineStyles.statusChip}
+            >
+              <Text size={12} color="rgba(255,255,255,0.88)" numberOfLines={1}>
+                {profile.statusText ? profile.statusText : '+ 添加状态'}
               </Text>
             </TouchableOpacity>
-          ))}
-        </View>
 
-        <View
-          onLayout={(event) => {
-            playlistSectionY.current = event.nativeEvent.layout.y
-          }}
-        >
-          <SectionTitle title="我的歌单" action="新建歌单" onPress={() => createRef.current?.showCreate(0)} />
-          <View style={[mineStyles.accordionCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+            <View style={mineStyles.topRight}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                hitSlop={HIT_SLOP}
+                accessibilityRole="button"
+                accessibilityLabel="在我的歌单中搜索"
+                onPress={() => setSearchVisible(true)}
+                style={mineStyles.topIconBtn}
+              >
+                <Icon name="search-2" rawSize={20} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                hitSlop={HIT_SLOP}
+                accessibilityRole="button"
+                accessibilityLabel="设置"
+                onPress={() => openSettingSection()}
+                style={mineStyles.topIconBtn}
+              >
+                <Icon name="dots-vertical" rawSize={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* 居中圆形头像（点击可更换头像与装扮） */}
+          <View style={mineStyles.identityCenter}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="更换头像与装扮主页"
+              onPress={() => setEditVisible(true)}
+              style={mineStyles.avatarOuter}
+            >
+              {displayAvatar ? (
+                <Image url={displayAvatar} style={mineStyles.avatarImg} />
+              ) : (
+                <View style={mineStyles.avatarPlaceholder}>
+                  <FlowIcon name="album" size={32} color="rgba(255,255,255,0.88)" />
+                </View>
+              )}
+            </TouchableOpacity>
+
+            {/* 居中昵称（点击可编辑主页资料） */}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setEditVisible(true)}
+              style={mineStyles.nameRow}
+            >
+              <Text size={20} color="#FFFFFF" style={mineStyles.nickname} numberOfLines={1}>
+                {profile.nickname}
+              </Text>
+            </TouchableOpacity>
+
+            {/* 居中单行轻数据栏（均支持直接点进对应页） */}
+            <View style={mineStyles.metaRow}>
+              <TouchableOpacity
+                hitSlop={HIT_SLOP}
+                onPress={() => setNavActiveId('nav_followed_artists')}
+                style={mineStyles.metaItem}
+              >
+                <Text size={13} color="#FFFFFF" style={mineStyles.metaNum}>
+                  {followedArtists.length}
+                </Text>
+                <Text size={12} color="rgba(255,255,255,0.74)">
+                  关注
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                hitSlop={HIT_SLOP}
+                onPress={() => setNavActiveId('nav_subscribed_albums')}
+                style={mineStyles.metaItem}
+              >
+                <Text size={13} color="#FFFFFF" style={mineStyles.metaNum}>
+                  {subscribedAlbums.length}
+                </Text>
+                <Text size={12} color="rgba(255,255,255,0.74)">
+                  专辑
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                hitSlop={HIT_SLOP}
+                onPress={() => {
+                  setMainTab('music')
+                  setPlaylistsExpanded(true)
+                }}
+                style={mineStyles.metaItem}
+              >
+                <Text size={13} color="#FFFFFF" style={mineStyles.metaNum}>
+                  {orderedLocalLists.length}
+                </Text>
+                <Text size={12} color="rgba(255,255,255,0.74)">
+                  歌单
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                hitSlop={HIT_SLOP}
+                accessibilityRole="button"
+                accessibilityLabel="打开听歌档案"
+                onPress={() => setNavActiveId('nav_listening')}
+                style={mineStyles.metaItem}
+              >
+                <Text size={13} color="#FFFFFF" style={mineStyles.metaNum}>
+                  {totalHoursText}
+                </Text>
+                <Text size={12} color="rgba(255,255,255,0.74)">
+                  小时
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* 网易云新版标志性：底部暗色毛玻璃快捷胶囊条（最近 / 本地 / 同步 / 装扮 / 更多） */}
+          <View style={mineStyles.heroPills}>
+            {([
+              { title: '最近', icon: 'music_time', onPress: () => setNavActiveId('nav_play_history') },
+              { title: '本地', icon: 'sd-card', onPress: () => setNavActiveId('nav_local') },
+              { title: '同步', icon: 'share', onPress: () => openSettingSection('sync') },
+              { title: '装扮', icon: 'svg:dress', onPress: () => setEditVisible(true) },
+            ] as const).map((item) => (
+              <TouchableOpacity
+                key={item.title}
+                activeOpacity={0.78}
+                accessibilityRole="button"
+                onPress={item.onPress}
+                style={mineStyles.heroPillBtn}
+              >
+                <FlowIcon name={item.icon} size={14} color="rgba(255,255,255,0.92)" />
+                <Text size={12} color="#FFFFFF" style={{ fontWeight: '500' }}>
+                  {item.title}
+                </Text>
+              </TouchableOpacity>
+            ))}
+
             <TouchableOpacity
               activeOpacity={0.78}
               accessibilityRole="button"
-              accessibilityState={{ expanded: playlistsExpanded }}
-              onPress={() => setPlaylistsExpanded((prev) => !prev)}
-              style={mineStyles.accordionHeader}
+              accessibilityLabel="更多工具"
+              onPress={() => setMainTab((prev) => (prev === 'tools' ? 'music' : 'tools'))}
+              style={mineStyles.heroMoreBtn}
             >
-              {headerCover ? (
-                <Image url={headerCover} style={mineStyles.headerCover} />
-              ) : (
-                <View style={[mineStyles.headerIconWrap, { backgroundColor: c.tint }]}>
-                  <FlowIcon name="album" size={20} color={c.accent} />
-                </View>
-              )}
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text size={15} color={c.text} style={{ fontWeight: '700' }} numberOfLines={1}>
-                  本地歌单列表
-                </Text>
-                <Text size={11} color={c.muted} numberOfLines={1}>
-                  共 {orderedLocalLists.length} 个歌单（自建 {ownLists.length} 个）· 点击{playlistsExpanded ? '收起' : '展开'}
-                </Text>
-              </View>
-              <View style={[mineStyles.countBadge, { backgroundColor: c.accentSoft }]}>
-                <Text size={10} color={c.accent} style={{ fontWeight: '700' }}>
-                  {orderedLocalLists.length} 个
-                </Text>
-              </View>
-              <View
-                style={[
-                  mineStyles.chevronWrap,
-                  { transform: [{ rotate: playlistsExpanded ? '90deg' : '0deg' }] },
-                ]}
-              >
-                <Icon name="chevron-right" rawSize={16} color={c.muted} />
-              </View>
+              <FlowIcon name="svg:grid-more" size={14} color="rgba(255,255,255,0.92)" />
             </TouchableOpacity>
+          </View>
+        </View>
 
-            {playlistsExpanded ? (
-              <View style={[mineStyles.expandedBody, { borderTopColor: c.line }]}>
-                <View style={mineStyles.groupBar}>
-                  <View style={mineStyles.groupTabs}>
-                    {([
-                      ['all', `全部歌单 (${orderedLocalLists.length})`],
-                      ['own', `自建歌单 (${ownLists.length})`],
-                    ] as const).map(([tabId, label]) => {
-                      const active = localGroupTab === tabId
-                      return (
-                        <TouchableOpacity
-                          key={tabId}
-                          onPress={() => setLocalGroupTab(tabId)}
-                          hitSlop={HIT_SLOP}
-                          style={[
-                            mineStyles.groupTabBtn,
-                            {
-                              backgroundColor: active ? c.accentSoft : c.card,
-                              borderColor: active ? c.accent : c.line,
-                            },
-                          ]}
-                        >
-                          <Text
-                            size={12}
-                            color={active ? c.accent : c.muted}
-                            style={{ fontWeight: active ? '700' : '500' }}
-                          >
-                            {label}
-                          </Text>
-                        </TouchableOpacity>
-                      )
-                    })}
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => createRef.current?.showCreate(0)}
-                    hitSlop={HIT_SLOP}
-                    style={[mineStyles.createBtn, { backgroundColor: c.card }]}
+        {/* 向上叠压的大圆角白色主体面板（完全贴合网易云新版结构） */}
+        <View style={[mineStyles.sheet, { backgroundColor: sheetBg }]}>
+          {/* 居中主标签栏：音乐 | 在线歌单 | 工具 */}
+          <View style={[mineStyles.mainTabBar, { borderBottomColor: c.line }]}>
+            {([
+              ['music', '音乐'],
+              ['online', '在线歌单'],
+              ['tools', '工具'],
+            ] as const).map(([tabId, label]) => {
+              const active = mainTab === tabId
+              return (
+                <TouchableOpacity
+                  key={tabId}
+                  activeOpacity={0.75}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setMainTab(tabId)}
+                  style={mineStyles.mainTabItem}
+                >
+                  <Text
+                    size={16}
+                    color={active ? c.text : c.muted}
+                    style={{ fontWeight: active ? '700' : '500' }}
                   >
-                    <Text size={12} color={c.accent} style={{ fontWeight: '600' }}>
-                      + 新建
+                    {label}
+                  </Text>
+                  <View
+                    style={[
+                      mineStyles.mainTabBarLine,
+                      { backgroundColor: active ? c.text : 'transparent' },
+                    ]}
+                  />
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+
+          {error && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => {
+                void refresh()
+              }}
+              style={mineStyles.errorRetry}
+            >
+              <Text size={13} color={c.accent}>
+                曲库读取失败，点击重试
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {mainTab === 'music' ? (
+            <View style={mineStyles.musicPane}>
+              {/* 次级筛选行（仿 近期 / 创建⁷ / 收藏⁵⁵ / 专辑⁹ 排版 + 右侧新建与收起） */}
+              <View style={mineStyles.subTabRow}>
+                <View style={mineStyles.subTabsLeft}>
+                  <TouchableOpacity
+                    hitSlop={HIT_SLOP}
+                    onPress={() => {
+                      setLocalFilter('all')
+                      setPlaylistsExpanded(true)
+                    }}
+                    style={mineStyles.subTabBtn}
+                  >
+                    <Text
+                      size={14}
+                      color={localFilter === 'all' ? c.text : c.muted}
+                      style={{ fontWeight: localFilter === 'all' ? '700' : '500' }}
+                    >
+                      全部
+                    </Text>
+                    <Text
+                      size={10}
+                      color={localFilter === 'all' ? c.text : c.muted}
+                      style={mineStyles.supNum}
+                    >
+                      {orderedLocalLists.length}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    hitSlop={HIT_SLOP}
+                    onPress={() => {
+                      setLocalFilter('own')
+                      setPlaylistsExpanded(true)
+                    }}
+                    style={mineStyles.subTabBtn}
+                  >
+                    <Text
+                      size={14}
+                      color={localFilter === 'own' ? c.text : c.muted}
+                      style={{ fontWeight: localFilter === 'own' ? '700' : '500' }}
+                    >
+                      创建
+                    </Text>
+                    <Text
+                      size={10}
+                      color={localFilter === 'own' ? c.text : c.muted}
+                      style={mineStyles.supNum}
+                    >
+                      {ownLists.length}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    hitSlop={HIT_SLOP}
+                    onPress={() => setNavActiveId('nav_local')}
+                    style={mineStyles.subTabBtn}
+                  >
+                    <Text size={14} color={c.muted} style={{ fontWeight: '500' }}>
+                      本地
+                    </Text>
+                    <Text size={10} color={c.muted} style={mineStyles.supNum}>
+                      {localTracks.length}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    hitSlop={HIT_SLOP}
+                    onPress={() => setNavActiveId('nav_subscribed_albums')}
+                    style={mineStyles.subTabBtn}
+                  >
+                    <Text size={14} color={c.muted} style={{ fontWeight: '500' }}>
+                      专辑
+                    </Text>
+                    <Text size={10} color={c.muted} style={mineStyles.supNum}>
+                      {subscribedAlbums.length}
                     </Text>
                   </TouchableOpacity>
                 </View>
 
-                {visibleLocalLists.length ? (
-                  <View>
-                    {visibleLocalLists.map((list, idx) => (
+                <View style={mineStyles.subTabsRight}>
+                  <TouchableOpacity
+                    hitSlop={HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityLabel="新建歌单"
+                    onPress={() => createRef.current?.showCreate(0)}
+                    style={mineStyles.subActionIcon}
+                  >
+                    <Icon name="add-music" rawSize={17} color={c.muted} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    hitSlop={HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityLabel={playlistsExpanded ? '收起歌单列表' : '展开歌单列表'}
+                    accessibilityState={{ expanded: playlistsExpanded }}
+                    onPress={() => setPlaylistsExpanded((prev) => !prev)}
+                    style={mineStyles.subActionIcon}
+                  >
+                    <View style={{ transform: [{ rotate: playlistsExpanded ? '90deg' : '0deg' }] }}>
+                      <Icon name="chevron-right" rawSize={16} color={c.muted} />
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* 纯净歌单列表（无多余套娃边框，大圆角首曲专辑图） */}
+              {playlistsExpanded ? (
+                visibleLocalLists.length ? (
+                  <View style={mineStyles.playlistList}>
+                    {visibleLocalLists.map((list) => (
                       <TouchableOpacity
                         key={list.id}
-                        activeOpacity={0.75}
+                        activeOpacity={0.72}
                         accessibilityRole="button"
                         onPress={() => openList(list.id)}
-                        style={[
-                          mineStyles.playlistRow,
-                          idx > 0 && { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
-                        ]}
+                        style={mineStyles.playlistRow}
                       >
                         <Image url={covers[list.id]} style={mineStyles.playlistCover} />
                         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                          <Text size={14} color={c.text} style={{ fontWeight: '600' }} numberOfLines={1}>
+                          <Text size={15} color={c.text} style={{ fontWeight: '600' }} numberOfLines={1}>
                             {list.name}
                           </Text>
-                          <Text size={11} color={c.muted} numberOfLines={1}>
-                            {counts[list.id] == null ? '正在读取…' : `${counts[list.id]} 首歌曲`}
+                          <Text size={12} color={c.muted} numberOfLines={1}>
+                            {counts[list.id] == null ? '正在读取…' : `${counts[list.id]}首`}
                           </Text>
                         </View>
                         <Icon name="chevron-right" rawSize={15} color={c.muted} />
                       </TouchableOpacity>
                     ))}
+
+                    {localFilter === 'all' && ownLists.length === 0 ? (
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPress={() => createRef.current?.showCreate(0)}
+                        style={mineStyles.createInlineRow}
+                      >
+                        <View style={[mineStyles.createInlineCover, { backgroundColor: c.card }]}>
+                          <Text size={22} color={c.muted} style={{ fontWeight: '400', lineHeight: 24 }}>
+                            +
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text size={15} color={c.text} style={{ fontWeight: '500' }}>
+                            新建歌单
+                          </Text>
+                          <Text size={12} color={c.muted}>
+                            创建你的专属分类歌单
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 ) : (
                   <View style={mineStyles.emptyBox}>
-                    <Text size={14} color={c.text} style={styles.bold}>
+                    <Text size={14} color={c.text} style={{ fontWeight: '600' }}>
                       还没有自建歌单
                     </Text>
                     <Text size={12} color={c.muted} style={{ textAlign: 'center', lineHeight: 18 }}>
-                      为喜欢的音乐建一个专属收藏；也可以去「在线」页展开 QQ / 网易云账号歌单。
+                      点下方按钮建一个新歌单，或切到「在线歌单」查看 QQ / 网易云歌单。
                     </Text>
                     <TouchableOpacity
                       onPress={() => createRef.current?.showCreate(0)}
                       style={[mineStyles.emptyBtn, { backgroundColor: c.accent }]}
                     >
                       <Text size={12} color={c.onAccent} style={{ fontWeight: '700' }}>
-                        立即新建歌单
+                        + 立即新建歌单
                       </Text>
                     </TouchableOpacity>
                   </View>
-                )}
-              </View>
-            ) : null}
-          </View>
+                )
+              ) : null}
+            </View>
+          ) : mainTab === 'online' ? (
+            <View style={mineStyles.onlinePane}>
+              <AccountPlaylistSection onOpenPlaylist={handleOpenPlaylist} />
+            </View>
+          ) : (
+            <View style={mineStyles.toolsPane}>
+              {[
+                {
+                  title: '听歌档案',
+                  detail: `累计收听 ${totalHoursText} 小时 · 查看趋势与海报`,
+                  icon: 'svg:chart',
+                  onPress: () => setNavActiveId('nav_listening'),
+                },
+                {
+                  title: '装扮与个人资料',
+                  detail: '自定义头像、主页背景图、昵称与状态',
+                  icon: 'svg:dress',
+                  onPress: () => setEditVisible(true),
+                },
+                {
+                  title: '音源与平台账号',
+                  detail: txOn || wyOn ? `已连接 ${platformBadge}` : '登录 QQ 音乐 / 网易云同步歌单',
+                  icon: 'slider',
+                  onPress: () => openSettingSection('services'),
+                },
+                {
+                  title: '云同步',
+                  detail: 'WebDAV 与多端曲库同步',
+                  icon: 'share',
+                  onPress: () => openSettingSection('sync'),
+                },
+                {
+                  title: '备份与恢复',
+                  detail: '导出或恢复本地歌单与配置',
+                  icon: 'sd-card',
+                  onPress: () => openSettingSection('backup'),
+                },
+                {
+                  title: '存储与缓存清理',
+                  detail: '查看缓存空间并安全清理',
+                  icon: 'svg:trash',
+                  onPress: () => openSettingSection('other'),
+                },
+                {
+                  title: '全部设置',
+                  detail: '播放、外观、下载与常规设置',
+                  icon: 'setting',
+                  onPress: () => openSettingSection(),
+                },
+              ].map((item, idx) => (
+                <TouchableOpacity
+                  key={item.title}
+                  activeOpacity={0.74}
+                  accessibilityRole="button"
+                  onPress={item.onPress}
+                  style={[
+                    mineStyles.toolRow,
+                    idx > 0 && { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
+                  ]}
+                >
+                  <View style={[mineStyles.toolIconBox, { backgroundColor: c.tint }]}>
+                    <FlowIcon name={item.icon} size={18} color={c.accent} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text size={14} color={c.text} style={{ fontWeight: '600' }} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text size={11} color={c.muted} numberOfLines={1}>
+                      {item.detail}
+                    </Text>
+                  </View>
+                  <Icon name="chevron-right" rawSize={15} color={c.muted} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
-
-        <SectionTitle title="音乐管理" />
-        <ActionRows
-          items={[
-            {
-              title: '展开本地歌单',
-              detail: '先展开试听列表、收藏与全部自建歌单，再点选进入',
-              icon: 'album',
-              badge: `${orderedLocalLists.length} 个`,
-              onPress: expandLocalPlaylists,
-            },
-            {
-              title: '在线账号歌单',
-              detail: '展开查看 QQ 音乐与网易云账号歌单',
-              icon: 'love-filled',
-              onPress: () => setNavActiveId('nav_my_playlist'),
-            },
-            { title: '缓存与存储策略', detail: '查看空间占用、设置音频缓存上限与安全清理', icon: 'svg:trash', onPress: () => openSettingSection('other') },
-            { title: '设备与云同步', detail: 'Google Drive、WebDAV 与局域网', icon: 'share', onPress: () => openSettingSection('sync') },
-            { title: '备份与恢复', detail: '导出歌单，导入已有数据', icon: 'sd-card', onPress: () => openSettingSection('backup') },
-            { title: '设置', detail: '外观、播放、歌词与存储', icon: 'setting', onPress: () => openSettingSection() },
-          ]}
-        />
       </ScrollView>
+
       <ListNameEdit ref={createRef} />
-    </>
+      <ProfileEditModal
+        visible={editVisible}
+        profile={profile}
+        fallbackAvatar={fallbackAvatar}
+        onClose={() => setEditVisible(false)}
+      />
+      <MinePlaylistSearchModal
+        visible={searchVisible}
+        localLists={orderedLocalLists}
+        songsByListId={songsByListId}
+        covers={covers}
+        onlinePlaylists={cachedOnlinePlaylists}
+        onClose={() => setSearchVisible(false)}
+        onOpenLocalPlaylist={openList}
+        onOpenOnlinePlaylist={handleOpenPlaylist}
+      />
+
+      {selectedPlaylist ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: theme['c-content-background'] }]}>
+          <SonglistDetail info={selectedPlaylist} onBack={handleCloseDetail} initialScrollToInfo={null} />
+        </View>
+      ) : null}
+    </View>
   )
 }
 
 const mineStyles = StyleSheet.create({
-  accordionCard: {
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: 100,
+  },
+  heroWrap: {
+    width: '100%',
+    paddingBottom: 26,
     overflow: 'hidden',
   },
-  accordionHeader: {
-    minHeight: 68,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  headerCover: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-  },
-  headerIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  countBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  chevronWrap: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  expandedBody: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-  },
-  groupBar: {
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 8,
+    paddingHorizontal: 14,
+    minHeight: 44,
   },
-  groupTabs: {
+  topIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+  },
+  statusChip: {
+    maxWidth: '52%',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+  },
+  identityCenter: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 18,
+    paddingHorizontal: 24,
+  },
+  avatarOuter: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    borderWidth: 2.5,
+    borderColor: 'rgba(255,255,255,0.88)',
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  avatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarPlaceholder: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+  nickname: {
+    fontWeight: '700',
+    maxWidth: 260,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 18,
+    marginTop: 12,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 4,
+  },
+  metaNum: {
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  heroPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
     gap: 8,
+  },
+  heroPillBtn: {
     flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
   },
-  groupTabBtn: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+  heroMoreBtn: {
+    width: 38,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  createBtn: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    borderRadius: 14,
+  sheet: {
+    flex: 1,
+    marginTop: -10,
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+    minHeight: 460,
+  },
+  mainTabBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 24,
+    paddingTop: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  mainTabItem: {
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    gap: 9,
+  },
+  mainTabBarLine: {
+    width: 24,
+    height: 2.5,
+    borderRadius: 2,
+  },
+  errorRetry: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  musicPane: {
+    paddingTop: 12,
+  },
+  subTabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 8,
+  },
+  subTabsLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+  },
+  subTabBtn: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 2,
+    paddingVertical: 4,
+  },
+  supNum: {
+    marginTop: -2,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  subTabsRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  subActionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  playlistList: {
+    paddingHorizontal: 18,
+    paddingTop: 2,
   },
   playlistRow: {
-    minHeight: 68,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 13,
     paddingVertical: 9,
-    paddingHorizontal: 4,
   },
   playlistCover: {
-    width: 48,
-    height: 48,
+    width: 54,
+    height: 54,
     borderRadius: 10,
+  },
+  createInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    paddingVertical: 9,
+  },
+  createInlineCover: {
+    width: 54,
+    height: 54,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emptyBox: {
     alignItems: 'center',
-    paddingVertical: 18,
-    paddingHorizontal: 12,
+    paddingVertical: 32,
+    paddingHorizontal: 24,
     gap: 8,
   },
   emptyBtn: {
     minHeight: 38,
-    paddingHorizontal: 16,
-    borderRadius: 14,
+    paddingHorizontal: 18,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+    marginTop: 6,
+  },
+  onlinePane: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+  },
+  toolsPane: {
+    paddingHorizontal: 18,
+    paddingTop: 6,
+  },
+  toolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 13,
+  },
+  toolIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })

@@ -1,16 +1,33 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const { loadModules } = require('./helpers.cjs')
 const { FLOW_TABS, primaryTab } = loadModules()('src/config/flowUi.ts')
 const { collectLocalMusic } = loadModules()('src/config/flowLibrary.ts')
 
-test('four primary tabs retain their order and secondary pages return to their section', () => {
-  assert.equal(FLOW_TABS.map(tab => tab.label).join('/'), '发现/本地/在线/我的')
+test('three primary tabs retain their order and secondary pages return to their section', () => {
+  assert.equal(FLOW_TABS.map(tab => tab.label).join('/'), '发现/乐库/我的')
   assert.equal(FLOW_TABS.some(tab => tab.id === 'nav_search'), false)
+  assert.equal(FLOW_TABS.some(tab => tab.id === 'nav_local'), false)
   for (const tab of FLOW_TABS) assert.equal(primaryTab(tab.id), tab.id)
   assert.equal(primaryTab('nav_search'), 'nav_home')
+  assert.equal(primaryTab('nav_song_recognizer'), 'nav_home')
   for (const id of ['nav_top', 'nav_songlist', 'nav_daily_rec', 'nav_webdav', 'nav_onedrive']) assert.equal(primaryTab(id), 'nav_online')
-  for (const id of ['nav_setting', 'nav_love', 'nav_play_history', 'nav_followed_artists', 'nav_subscribed_albums', 'nav_my_playlist']) assert.equal(primaryTab(id), 'nav_mine')
+  for (const id of ['nav_local', 'nav_setting', 'nav_love', 'nav_play_history', 'nav_listening', 'nav_followed_artists', 'nav_subscribed_albums', 'nav_my_playlist']) assert.equal(primaryTab(id), 'nav_mine')
+})
+
+test('Mine uses immersive full-bleed profile backdrop, customizable avatar/bg, and tabbed playlists', () => {
+  const mobileRoot = path.resolve(__dirname, '..')
+  const headerSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Vertical/Header.tsx'), 'utf8')
+  assert.doesNotMatch(headerSrc, /id === 'nav_home'[^\n]*nav_listening/)
+  assert.match(headerSrc, /if \(id === 'nav_mine'\)/)
+  const mineSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Views/FlowHub/Mine.tsx'), 'utf8')
+  assert.match(mineSrc, /MineBackdrop/)
+  assert.match(mineSrc, /ProfileEditModal/)
+  assert.match(mineSrc, /AccountPlaylistSection/)
+  assert.match(mineSrc, /nav_listening/)
+  assert.match(mineSrc, /useState\(true\)/)
 })
 
 test('settings shortcuts and search focus are one-shot entry requests', () => {

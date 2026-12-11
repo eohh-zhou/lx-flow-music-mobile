@@ -20,6 +20,7 @@ import WebLoginManager from "@/components/WebLoginManager.tsx";
 import DownloadBall from "@/components/DownloadBall";
 import YouTubeLoginManager from "@/components/YouTubeLoginManager.tsx";
 import VideoPlayerManager from "@/components/VideoPlayerManager.tsx";
+import { initFloatingRecognizerController } from '@/core/songRecognizer/floatingController'
 interface Props {
   componentId: string
 }
@@ -41,6 +42,7 @@ export default ({ componentId }: Props) => {
     }
 
     global.app_event.on('triggerSearch', handleGlobalSearch)
+    initFloatingRecognizerController()
 
     return () => {
       global.app_event.off('triggerSearch', handleGlobalSearch)

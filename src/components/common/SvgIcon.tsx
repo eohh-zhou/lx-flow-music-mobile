@@ -219,6 +219,27 @@ const MicWaveIcon = ({ size, color }: { size: number; color: string }) => (
   </Svg>
 )
 
+const DressIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M8.5 4.5L5 6.5L3 10.5L6.2 12L7.2 10V19.5H16.8V10L17.8 12L21 10.5L19 6.5L15.5 4.5C14.7 5.8 13.5 6.5 12 6.5C10.5 6.5 9.3 5.8 8.5 4.5Z"
+      stroke={color}
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+)
+
+const GridMoreIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="4" y="4" width="6.5" height="6.5" rx="1.6" fill={color} />
+    <Rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" fill={color} />
+    <Rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" fill={color} />
+    <Rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" fill={color} />
+  </Svg>
+)
+
 export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }: SvgIconProps) => {
   const finalSize = rawSize ?? scaleSizeW(size)
 
@@ -260,6 +281,10 @@ export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }
         return <ShareCardIcon size={finalSize} color={color} />
       case 'mic-wave':
         return <MicWaveIcon size={finalSize} color={color} />
+      case 'dress':
+        return <DressIcon size={finalSize} color={color} />
+      case 'grid-more':
+        return <GridMoreIcon size={finalSize} color={color} />
       default:
         return null
     }

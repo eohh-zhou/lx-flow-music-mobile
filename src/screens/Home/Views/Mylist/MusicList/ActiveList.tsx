@@ -19,13 +19,14 @@ export interface ActiveListProps {
   onScrollToTop: () => void
   showCover: boolean
   onToggleView: () => void
+  onStartReorder?: () => void
 }
 export interface ActiveListType {
   setVisibleBar: (visible: boolean) => void
 }
 
 export default forwardRef<ActiveListType, ActiveListProps>(
-  ({ onShowSearchBar, onScrollToTop, showCover, onToggleView }, ref) => {
+  ({ onShowSearchBar, onScrollToTop, showCover, onToggleView, onStartReorder }, ref) => {
     const theme = useTheme()
     const currentListId = useActiveListId()
     const fetching = useListFetching(currentListId)
@@ -80,6 +81,16 @@ export default forwardRef<ActiveListType, ActiveListProps>(
         <Text size={18} style={[styles.currentListText, { fontWeight: '700' }]} numberOfLines={1} color={theme['c-button-font']}>
           {currentListName}
         </Text>
+        {onStartReorder ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="拖动调整歌曲排序"
+            style={styles.currentListBtns}
+            onPress={onStartReorder}
+          >
+            <Icon color={theme['c-button-font']} name="slider" size={16} />
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="切换歌曲列表布局" style={styles.currentListBtns} onPress={onToggleView}>
           <Icon color={theme['c-button-font']} name={showCover ? 'menu' : 'album'} />
         </TouchableOpacity>

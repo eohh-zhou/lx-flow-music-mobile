@@ -22,7 +22,7 @@ export default () => {
   </View>
 }
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', paddingTop: 6, paddingBottom: 6, marginHorizontal: 14, marginBottom: 8, borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, shadowColor: '#302232', shadowOpacity: 0.04, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
+  bar: { flexDirection: 'row', paddingTop: 6, paddingBottom: 6, marginHorizontal: 22, marginBottom: 8, borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, shadowColor: '#302232', shadowOpacity: 0.05, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 46, gap: 2 },
-  icon: { width: 52, height: 28, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  icon: { width: 60, height: 28, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
 })

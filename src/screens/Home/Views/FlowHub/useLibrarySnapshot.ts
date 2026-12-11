@@ -10,6 +10,7 @@ export default () => {
   const downloads = useDownloadTasks()
   const request = useRef(0)
   const [musicLists, setMusicLists] = useState<LX.Music.MusicInfo[][]>([])
+  const [songsByListId, setSongsByListId] = useState<Record<string, LX.Music.MusicInfo[]>>({})
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [covers, setCovers] = useState<Record<string, string>>({})
   const [error, setError] = useState(false)
@@ -20,6 +21,7 @@ export default () => {
       const data = await Promise.all(lists.map(list => getListMusics(list.id)))
       if (id !== request.current) return
       setMusicLists(data)
+      setSongsByListId(Object.fromEntries(lists.map((list, index) => [list.id, data[index]])))
       setCounts(Object.fromEntries(lists.map((list, index) => [list.id, data[index].length])))
       setCovers(
         Object.fromEntries(
@@ -43,5 +45,5 @@ export default () => {
     return () => { ++request.current; global.app_event.off('myListMusicUpdate', update) }
   }, [refresh])
   const localTracks = useMemo(() => collectLocalMusic(musicLists, downloads), [musicLists, downloads])
-  return { lists, counts, covers, localTracks, downloads, error, loading, refresh }
+  return { lists, songsByListId, counts, covers, localTracks, downloads, error, loading, refresh }
 }

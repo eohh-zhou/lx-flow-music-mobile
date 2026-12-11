@@ -49,7 +49,7 @@ export const ActionRows = ({ items }: { items: HubAction[] }) => {
 }
 
 export const styles = StyleSheet.create({
-  page: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 40 }, bold: { fontWeight: '600' },
+  page: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 96 }, bold: { fontWeight: '600' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   card: { flexGrow: 1, width: '47%', borderRadius: 18, padding: 14, minHeight: 104, gap: 6, borderWidth: StyleSheet.hairlineWidth },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 },

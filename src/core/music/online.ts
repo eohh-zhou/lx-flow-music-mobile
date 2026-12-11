@@ -13,6 +13,7 @@ import {
   handleGetOnlinePicUrl,
   getCachedLyricInfo, QUALITY_RANK,
 } from './utils'
+import { isSuspiciousCrossPlatformAudioUrl } from './sourceGuard'
 import {toast} from "@/utils/tools.ts"
 import {fetchAndApplyDetailedQuality} from "@/utils/musicSdk/wy/musicDetail.js"
 import userState from '@/store/user/state'
@@ -95,10 +96,10 @@ export const getMusicUrl = async ({
   const targetQuality = quality ?? getPlayQuality(preferredQuality, currentMusicInfo);
 
   const cachedUrl = await getStoreMusicUrl(currentMusicInfo, targetQuality)
-  if (cachedUrl && !isRefresh) return cachedUrl
+  if (cachedUrl && !isRefresh && !isSuspiciousCrossPlatformAudioUrl(currentMusicInfo.source, cachedUrl)) return cachedUrl
 
   // 定义高音质列表
-  const highQualityLevels: LX.Quality[] = ['flac', 'hires', 'master', 'atmos', 'atmos_plus'];
+  const highQualityLevels: LX.Quality[] = ['flac24bit', 'flac', 'hires', 'master', 'atmos', 'atmos_plus'];
 
   const isVipUser = userState.wy_vip_type !== 0;
   const isVipSong = currentMusicInfo.meta.fee === 1;
@@ -120,7 +121,10 @@ export const getMusicUrl = async ({
         allowToggleSource,
       });
       console.log('Custom API request succeeded', result);
-      void saveMusicUrl(currentMusicInfo, result.quality, result.url);
+      if (result.musicInfo.id != currentMusicInfo.id && !result.isFromCache)
+        void saveMusicUrl(result.musicInfo, result.quality, result.url);
+      if (!isSuspiciousCrossPlatformAudioUrl(currentMusicInfo.source, result.url))
+        void saveMusicUrl(currentMusicInfo, result.quality, result.url);
       return result.url;
     } catch (apiError) {
       console.log('Custom API request failed', apiError);

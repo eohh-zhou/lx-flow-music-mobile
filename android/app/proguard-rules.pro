@@ -24,3 +24,5 @@
   **[] $VALUES;
   public *;
 }
+
+-keep class com.lxnetease.music.mobile.recognizer.** { *; }

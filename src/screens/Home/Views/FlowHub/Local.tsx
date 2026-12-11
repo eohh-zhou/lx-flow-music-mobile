@@ -23,7 +23,7 @@ import { toast } from '@/utils/tools'
 import { navigations } from '@/navigation'
 import { handleImportMediaFile } from '../Mylist/MyList/listAction'
 import { handleShare } from '../Mylist/MusicList/listAction'
-import { ActionGrid, SectionTitle, styles } from './components'
+import { SectionTitle, styles } from './components'
 import useLibrarySnapshot from './useLibrarySnapshot'
 
 type LocalSort = 'default' | 'name' | 'duration'
@@ -44,6 +44,11 @@ export default () => {
   const [sortBy, setSortBy] = useState<LocalSort>('default')
   const busy = useRef(false)
   const addRef = useRef<MusicAddModalType>(null)
+
+  const completedDownloads = useMemo(
+    () => downloads.filter((task) => task.status === 'completed').length,
+    [downloads]
+  )
 
   const filteredTracks = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -111,26 +116,62 @@ export default () => {
         contentContainerStyle={styles.page}
         ListHeaderComponent={
           <>
-            <ActionGrid
-              items={[
-                {
-                  title: importing ? '正在导入…' : '导入音乐',
-                  detail: '扫描手机里的音频文件夹',
-                  icon: 'add_folder',
-                  onPress: () => {
-                    void importFolder()
-                  },
-                },
-                {
-                  title: '下载管理',
-                  detail: `${downloads.filter((task) => task.status === 'completed').length} 首已下载`,
-                  icon: 'download-2',
-                  onPress: () => {
-                    void navigations.pushDownloadManagerScreen(commonState.componentIds[0].id)
-                  },
-                },
-              ]}
-            />
+            {/* 顶部视觉双卡：扫描导入与下载管理 */}
+            <View style={localStyles.topGrid}>
+              <TouchableOpacity
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                disabled={importing}
+                onPress={() => {
+                  void importFolder()
+                }}
+                style={[localStyles.statCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}
+              >
+                <View style={localStyles.statCardHead}>
+                  <View style={[localStyles.statIcon, { backgroundColor: c.accentSoft }]}>
+                    {importing ? (
+                      <ActivityIndicator size="small" color={c.accent} />
+                    ) : (
+                      <FlowIcon name="add_folder" size={20} color={c.accent} />
+                    )}
+                  </View>
+                  <Text size={19} color={c.text} style={localStyles.statNum}>
+                    {loading ? '—' : localTracks.length}
+                  </Text>
+                </View>
+                <Text size={14} color={c.text} style={{ fontWeight: '700' }}>
+                  {importing ? '正在扫描导入…' : '导入本地音乐'}
+                </Text>
+                <Text size={11} color={c.muted} numberOfLines={1}>
+                  选择手机音频文件夹
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                onPress={() => {
+                  void navigations.pushDownloadManagerScreen(commonState.componentIds[0].id)
+                }}
+                style={[localStyles.statCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}
+              >
+                <View style={localStyles.statCardHead}>
+                  <View style={[localStyles.statIcon, { backgroundColor: 'rgba(59, 130, 246, 0.13)' }]}>
+                    <FlowIcon name="download-2" size={20} color="#3B82F6" />
+                  </View>
+                  <Text size={19} color={c.text} style={localStyles.statNum}>
+                    {completedDownloads}
+                  </Text>
+                </View>
+                <Text size={14} color={c.text} style={{ fontWeight: '700' }}>
+                  下载管理
+                </Text>
+                <Text size={11} color={c.muted} numberOfLines={1}>
+                  查看任务与已下载曲目
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             <SectionTitle
               title={`设备歌曲${loading ? '' : ` · ${filteredTracks.length}`}`}
               action={filteredTracks.length ? '播放全部' : undefined}
@@ -197,7 +238,7 @@ export default () => {
           </>
         }
         ListEmptyComponent={
-          <View style={{ paddingVertical: 35, alignItems: 'center', gap: 12 }}>
+          <View style={[localStyles.emptyCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
             {loading ? (
               <ActivityIndicator color={c.accent} />
             ) : query ? (
@@ -205,21 +246,34 @@ export default () => {
                 <Text size={15} color={c.text} style={styles.bold}>
                   没有匹配的本地歌曲
                 </Text>
-                <TouchableOpacity onPress={() => setQuery('')}>
-                  <Text size={12} color={c.accent}>
+                <TouchableOpacity onPress={() => setQuery('')} style={[localStyles.emptyBtn, { backgroundColor: c.accentSoft }]}>
+                  <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
                     清除筛选条件
                   </Text>
                 </TouchableOpacity>
               </>
             ) : (
               <>
-                <FlowIcon name="sd-card" size={42} color={c.muted} />
-                <Text size={17} color={c.text} style={styles.bold}>
+                <View style={[localStyles.emptyIconCircle, { backgroundColor: c.accentSoft }]}>
+                  <FlowIcon name="sd-card" size={28} color={c.accent} />
+                </View>
+                <Text size={16} color={c.text} style={{ fontWeight: '700' }}>
                   把手机里的音乐带进来
                 </Text>
-                <Text size={12} color={c.muted} style={{ textAlign: 'center', lineHeight: 20 }}>
-                  导入文件夹中的音频，或在下载完成后离线收听。
+                <Text size={12} color={c.muted} style={{ textAlign: 'center', lineHeight: 19 }}>
+                  扫描导入设备文件夹中的本地音频，或在离线下载完成后统一在这里收听。
                 </Text>
+                <TouchableOpacity
+                  disabled={importing}
+                  onPress={() => {
+                    void importFolder()
+                  }}
+                  style={[localStyles.emptyPrimaryBtn, { backgroundColor: c.accent }]}
+                >
+                  <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
+                    {importing ? '正在扫描…' : '选择文件夹导入'}
+                  </Text>
+                </TouchableOpacity>
               </>
             )}
           </View>
@@ -231,8 +285,8 @@ export default () => {
               style={[
                 localStyles.trackRow,
                 {
-                  borderBottomColor: c.line,
-                  backgroundColor: isPlaying ? c.accentSoft : 'transparent',
+                  backgroundColor: isPlaying ? c.accentSoft : c.glass,
+                  borderColor: isPlaying ? c.accent : c.glassLine,
                 },
               ]}
             >
@@ -299,16 +353,46 @@ export default () => {
 }
 
 const localStyles = StyleSheet.create({
+  topGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 4,
+  },
+  statCard: {
+    flex: 1,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 5,
+    minHeight: 112,
+  },
+  statCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  statIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statNum: {
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   toolbar: {
     gap: 8,
-    marginBottom: 8,
+    marginBottom: 10,
   },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 40,
-    borderRadius: 12,
+    height: 42,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
   },
@@ -323,18 +407,53 @@ const localStyles = StyleSheet.create({
   },
   sortChip: {
     minHeight: 34,
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 6,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
+  },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 30,
+    paddingHorizontal: 22,
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  emptyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyBtn: {
+    minHeight: 38,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  emptyPrimaryBtn: {
+    minHeight: 42,
+    paddingHorizontal: 22,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
   },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 0.5,
-    borderRadius: 10,
-    paddingHorizontal: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 16,
+    paddingLeft: 10,
+    paddingRight: 4,
+    marginBottom: 8,
   },
   trackMain: {
     flex: 1,
@@ -345,16 +464,16 @@ const localStyles = StyleSheet.create({
     paddingVertical: 8,
   },
   coverWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
+    borderRadius: 11,
     overflow: 'hidden',
     position: 'relative',
   },
   cover: {
-    width: 46,
-    height: 46,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
+    borderRadius: 11,
   },
   coverMask: {
     ...StyleSheet.absoluteFillObject,
@@ -363,7 +482,7 @@ const localStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconBtn: {
-    width: 40,
+    width: 38,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',

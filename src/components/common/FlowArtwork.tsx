@@ -2,9 +2,16 @@ import { useId } from 'react'
 import Svg, { Defs, LinearGradient, Stop, Rect, Circle, Path, G } from 'react-native-svg'
 
 /** Original vector artwork; no remote images or reference-app assets are needed. */
-export default ({ variant = 'rose' }: { variant?: 'rose' | 'night' | 'blue' }) => {
+export default ({ variant = 'rose' }: { variant?: 'rose' | 'night' | 'blue' | 'sunset' }) => {
   const id = useId().replace(/:/g, '')
-  const palette = variant === 'night' ? ['#343350', '#8273B2', '#C5B3E1'] : variant === 'blue' ? ['#194F72', '#4A9CA8', '#B1DAD6'] : ['#9B3557', '#DB7786', '#F7C6B8']
+  const palette =
+    variant === 'night'
+      ? ['#343350', '#8273B2', '#C5B3E1']
+      : variant === 'blue'
+        ? ['#194F72', '#4A9CA8', '#B1DAD6']
+        : variant === 'sunset'
+          ? ['#A8433E', '#E07A5F', '#F6C7A9']
+          : ['#9B3557', '#DB7786', '#F7C6B8']
   return <Svg width="100%" height="100%" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice">
     <Defs><LinearGradient id={id} x1="0" y1="1" x2="1" y2="0"><Stop offset="0" stopColor={palette[0]} /><Stop offset="0.6" stopColor={palette[1]} /><Stop offset="1" stopColor={palette[2]} /></LinearGradient></Defs>
     <Rect width="400" height="300" fill={`url(#${id})`} />

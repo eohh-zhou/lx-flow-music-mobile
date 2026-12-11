@@ -9,7 +9,7 @@ import {logPlugin} from "@babel/preset-env/lib/debug";
  * @param {*} type
  */
 
-export const QUALITYS = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '192k', '128k']
+export const QUALITYS = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k', '192k', '128k']
 export const getMusicType = (info, type) => {
   const list = global.lx.qualityList[info.source]
   if (!list) return '128k'

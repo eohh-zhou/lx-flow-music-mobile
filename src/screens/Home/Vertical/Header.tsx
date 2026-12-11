@@ -1,4 +1,4 @@
-import { View, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, StatusBar as RNStatusBar } from 'react-native'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
 import { useI18n } from '@/lang'
 import { Icon } from '@/components/common/Icon'
@@ -11,12 +11,13 @@ import { useFlowColors } from '@/theme/flow'
 import { primaryTab } from '@/config/flowUi'
 
 const subtitles: Record<string, string> = {
-  nav_local: '设备里的好音乐，随时听',
-  nav_online: '探索歌单、榜单与多平台曲库',
-  nav_mine: '收藏、歌单与听歌足迹',
+  nav_online: '账号歌单、每日精选与私有云曲库',
+  nav_mine: '收藏、歌单与个人曲库',
 }
 
 const titleOverrides: Record<string, string> = {
+  nav_online: '乐库',
+  nav_local: '本地与下载',
   nav_love: '我的歌单',
   nav_play_history: '最近播放',
   nav_recommendations: '为你推荐',
@@ -32,6 +33,9 @@ export default () => {
   const t = useI18n()
   const secondary = primaryTab(id) !== id
   const title = titleOverrides[id] ?? t(id as any)
+  if (id === 'nav_mine') {
+    return <RNStatusBar backgroundColor="rgba(0,0,0,0)" barStyle="light-content" translucent={true} />
+  }
   return <View style={{ paddingTop: top }}>
     <StatusBar />
     <View style={styles.header}>
@@ -46,12 +50,6 @@ export default () => {
       </>}
       {id === 'nav_home' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="听歌识曲" onPress={() => setNavActiveId('nav_song_recognizer')} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
         <FlowIcon name="svg:mic-wave" size={20} color={c.accent} />
-      </TouchableOpacity>}
-      {id === 'nav_home' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="听歌档案" onPress={() => setNavActiveId('nav_listening')} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
-        <FlowIcon name="svg:chart" size={20} color={c.accent} />
-      </TouchableOpacity>}
-      {id === 'nav_mine' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="设置" onPress={() => openSettingSection()} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
-        <Icon name="setting" rawSize={20} color={c.text} />
       </TouchableOpacity>}
       {id === 'nav_online' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="音源与账号设置" onPress={() => openSettingSection('services')} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
         <Icon name="slider" rawSize={19} color={c.text} />

@@ -459,12 +459,6 @@ test('Android native module, manifest permission, navigation and UI entry points
   )
   assert.match(searchHeaderSrc, /nav_song_recognizer/)
 
-  const onlineSrc = fs.readFileSync(
-    path.join(mobileRoot, 'src/screens/Home/Views/FlowHub/Online.tsx'),
-    'utf8'
-  )
-  assert.match(onlineSrc, /nav_song_recognizer/)
-
   const mainSrc = fs.readFileSync(
     path.join(mobileRoot, 'src/screens/Home/Vertical/Main.tsx'),
     'utf8'
@@ -479,4 +473,89 @@ test('Android native module, manifest permission, navigation and UI entry points
   assert.match(screenSrc, /resolvePlayableMusic/)
   assert.match(screenSrc, /stopAudioCapture/)
   assert.match(screenSrc, /MusicAddModal/)
+  assert.match(screenSrc, /悬浮内录识曲/)
+  assert.match(screenSrc, /enableFloatingInternalRecognizer/)
+})
+
+test('internal audio capture service, floating overlay, and background controller are properly wired', () => {
+  const manifest = fs.readFileSync(
+    path.join(mobileRoot, 'android/app/src/main/AndroidManifest.xml'),
+    'utf8'
+  )
+  assert.match(manifest, /android\.permission\.SYSTEM_ALERT_WINDOW/)
+  assert.match(manifest, /android\.permission\.FOREGROUND_SERVICE/)
+  assert.match(manifest, /android\.permission\.FOREGROUND_SERVICE_MEDIA_PROJECTION/)
+  assert.match(manifest, /InternalAudioCaptureService/)
+  assert.match(manifest, /android:foregroundServiceType="mediaProjection"/)
+
+  const serviceJava = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/com/lxnetease/music/mobile/recognizer/InternalAudioCaptureService.java'
+    ),
+    'utf8'
+  )
+  assert.match(serviceJava, /AudioPlaybackCaptureConfiguration/)
+  assert.match(serviceJava, /FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION/)
+  assert.match(serviceJava, /MediaProjection\.Callback/)
+  assert.match(serviceJava, /registerCallback/)
+
+  const overlayJava = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/com/lxnetease/music/mobile/recognizer/FloatingRecognizerOverlay.java'
+    ),
+    'utf8'
+  )
+  assert.match(overlayJava, /TYPE_APPLICATION_OVERLAY/)
+  assert.match(overlayJava, /openResult/)
+  assert.match(overlayJava, /dismissPill/)
+
+  const moduleJava = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/com/lxnetease/music/mobile/recognizer/AudioRecognizerModule.java'
+    ),
+    'utf8'
+  )
+  assert.match(moduleJava, /public void requestInternalCapturePermission\(Promise promise\)/)
+  assert.match(moduleJava, /public void startInternalRecording\(Promise promise\)/)
+  assert.match(moduleJava, /public void showFloatingOverlay\(Promise promise\)/)
+  assert.match(moduleJava, /public void updateFloatingOverlayState\(/)
+  assert.match(moduleJava, /audioRecognizerOverlayAction/)
+
+  const homeSrc = fs.readFileSync(
+    path.join(mobileRoot, 'src/screens/Home/index.tsx'),
+    'utf8'
+  )
+  assert.match(homeSrc, /initFloatingRecognizerController/)
+
+  const ctrl = loadModules({
+    react: { useEffect: () => {}, useState: (init) => [typeof init === 'function' ? init() : init, () => {}] },
+    '@/core/common': { setNavActiveId: () => {} },
+    './fft': { decodePcm16LeBase64: () => new Float32Array(0) },
+    './service': { RECOGNITION_STAGE_MS: [3200], recognizePcmDualEngine: async () => ({ tracks: [], attempts: [] }) },
+    './history': { recordRecognitionHistory: async () => {} },
+    '@/utils/nativeModules/audioRecognizer': {
+      bringAppToFront: async () => true,
+      captureAudioSnapshot: async () => ({ pcmBase64: '', sampleRate: 16000, durationMs: 0, sampleCount: 0 }),
+      checkOverlayPermission: async () => true,
+      getInternalCaptureCapabilities: async () => ({ supported: true, hasOverlayPermission: true, isProjectionActive: false, isOverlayVisible: false, sdkInt: 35 }),
+      openOverlayPermissionSettings: async () => true,
+      requestInternalCapturePermission: async () => ({ granted: true, active: true }),
+      showFloatingOverlay: async () => true,
+      startAudioCapture: async () => ({ sampleRate: 16000, recording: true }),
+      stopAudioCapture: async () => ({ sampleRate: 16000, sampleCount: 0, durationMs: 0 }),
+      stopInternalCaptureSession: async () => true,
+      subscribeAudioLevel: () => () => {},
+      subscribeOverlayAction: () => () => {},
+      subscribeProjectionState: () => () => {},
+      updateFloatingOverlayState: async () => true,
+    },
+  })('src/core/songRecognizer/floatingController.ts')
+
+  const silentReason = ctrl.buildInternalNoMatchReason(0.0005)
+  assert.match(silentReason.title, /未检测到内录声音/)
+  const normalReason = ctrl.buildInternalNoMatchReason(0.25)
+  assert.match(normalReason.title, /未能识别/)
 })

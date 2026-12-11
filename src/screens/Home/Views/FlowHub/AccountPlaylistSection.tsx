@@ -28,7 +28,9 @@ interface PlatformConfig {
   source: AccountPlaylistSource
   title: string
   shortName: string
-  accentTint: string
+  brandColor: string
+  brandBg: string
+  iconName: string
   loginHint: string
   loginBtnLabel: string
   onLogin: () => void
@@ -189,8 +191,8 @@ const PlatformAccordion = memo(
           onPress={() => setExpanded((prev) => !prev)}
           style={styles.cardHeader}
         >
-          <View style={[styles.platformIcon, { backgroundColor: c.tint }]}>
-            <Icon name="album" rawSize={20} color={c.accent} />
+          <View style={[styles.platformIcon, { backgroundColor: config.brandBg }]}>
+            <Icon name={config.iconName} rawSize={21} color={config.brandColor} />
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text size={15} color={c.text} style={{ fontWeight: '700' }} numberOfLines={1}>
@@ -203,11 +205,17 @@ const PlatformAccordion = memo(
           <View
             style={[
               styles.badge,
-              { backgroundColor: isLoggedIn ? c.accentSoft : c.card },
+              { backgroundColor: isLoggedIn ? config.brandBg : c.card },
             ]}
           >
-            <Text size={10} color={isLoggedIn ? c.accent : c.muted} style={{ fontWeight: '700' }}>
-              {isLoggedIn ? (items.length ? `${items.length} 个` : '已登录') : '未登录'}
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: isLoggedIn ? config.brandColor : c.muted },
+              ]}
+            />
+            <Text size={10} color={isLoggedIn ? config.brandColor : c.muted} style={{ fontWeight: '700' }}>
+              {isLoggedIn ? '已连接' : '未登录'}
             </Text>
           </View>
           <View
@@ -380,7 +388,9 @@ export default memo(
         source: 'tx',
         title: 'QQ 音乐在线歌单',
         shortName: 'QQ 音乐',
-        accentTint: '#31c27c',
+        brandColor: '#1EA965',
+        brandBg: 'rgba(30, 169, 101, 0.14)',
+        iconName: 'album',
         loginHint: '登录 QQ 音乐后可同步获取「我喜欢」、自建歌单与收藏歌单',
         loginBtnLabel: 'QQ 账密登录',
         onLogin: () => global.app_event.showQQLogin(),
@@ -393,7 +403,9 @@ export default memo(
         source: 'wy',
         title: '网易云音乐在线歌单',
         shortName: '网易云',
-        accentTint: '#ec4141',
+        brandColor: '#E13D3D',
+        brandBg: 'rgba(225, 61, 61, 0.13)',
+        iconName: 'love-filled',
         loginHint: '登录网易云音乐后可同步获取「我喜欢的音乐」、自建歌单与收藏歌单',
         loginBtnLabel: '网易云网页登录',
         onLogin: () => global.app_event.showWebLogin(),
@@ -438,16 +450,24 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   platformIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
   badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 10,
+    borderRadius: 12,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   chevronWrap: {
     width: 24,
@@ -502,9 +522,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   cover: {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
+    width: 50,
+    height: 50,
+    borderRadius: 12,
   },
   loadingBlock: {
     flexDirection: 'row',
