@@ -9,7 +9,7 @@ import type {
   RecognizedTrack,
 } from './types'
 
-export const RECOGNITION_STAGE_MS = [3200, 6200, 9500, 13000] as const
+export const RECOGNITION_STAGE_MS = [3000, 5800, 9000, 12800] as const
 
 export const formatOffsetTime = (seconds?: number): string => {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return ''
@@ -109,26 +109,48 @@ export const recognizePcmDualEngine = async (
   attempts: EngineAttemptResult[]
 }> => {
   const engines = getEnginesForMode(mode)
-  const settled = await Promise.all(
-    engines.map(async (engine): Promise<EngineAttemptResult> => {
-      const start = Date.now()
-      try {
-        const tracks =
-          engine === 'netease'
-            ? await recognizeWithNetEase(samples16k)
-            : await recognizeWithShazam(samples16k)
-        return { engine, tracks, elapsedMs: Date.now() - start }
-      } catch (err: any) {
-        return {
-          engine,
-          tracks: [],
-          error: err?.message || String(err),
-          elapsedMs: Date.now() - start,
-        }
+  const runOne = async (engine: RecognitionEngineId): Promise<EngineAttemptResult> => {
+    const start = Date.now()
+    try {
+      const tracks =
+        engine === 'netease'
+          ? await recognizeWithNetEase(samples16k, 7500)
+          : await recognizeWithShazam(samples16k, 6500)
+      return { engine, tracks, elapsedMs: Date.now() - start }
+    } catch (err: any) {
+      return {
+        engine,
+        tracks: [],
+        error: err?.message || String(err),
+        elapsedMs: Date.now() - start,
       }
-    })
-  )
+    }
+  }
 
+  if (engines.length === 1) {
+    const single = await runOne(engines[0])
+    return {
+      tracks: mergeRecognizedTracks(single.tracks),
+      attempts: [single],
+    }
+  }
+
+  // Dual mode: start both concurrently; once NetEase hits, wait at most 650ms for Shazam
+  const neteasePromise = runOne('netease')
+  const shazamPromise = runOne('shazam')
+
+  const neteaseRes = await neteasePromise
+  let shazamRes: EngineAttemptResult | null = null
+  if (neteaseRes.tracks.length > 0) {
+    shazamRes = await Promise.race<EngineAttemptResult | null>([
+      shazamPromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 650)),
+    ])
+  } else {
+    shazamRes = await shazamPromise
+  }
+
+  const settled: EngineAttemptResult[] = shazamRes ? [neteaseRes, shazamRes] : [neteaseRes]
   const allTracks: RecognizedTrack[] = []
   for (const attempt of settled) {
     if (attempt.tracks.length) allTracks.push(...attempt.tracks)

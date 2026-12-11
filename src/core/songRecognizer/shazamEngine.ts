@@ -4,7 +4,7 @@
  * (16 kHz mono Int16 PCM -> 2048-pt Hann FFT -> 4-band spectral peaks -> CRC32 binary URI).
  */
 import { httpFetch } from '@/utils/request'
-import { Radix2FFT } from './fft'
+import { preprocessPcm16k, Radix2FFT } from './fft'
 import type { RecognizedTrack } from './types'
 
 const SAMPLE_RATE_HZ = 16000
@@ -130,7 +130,7 @@ const writeU32LE = (target: Uint8Array, offset: number, value: number) => {
  * Generate a Shazam Discovery v5 signature URI from 16 kHz mono Int16 PCM samples.
  */
 export const buildShazamFingerprint = (rawSamples: Int16Array): ShazamFingerprint => {
-  let samples = rawSamples
+  let samples = preprocessPcm16k(rawSamples)
   if (samples.length > MAX_SEGMENT_SAMPLES) {
     const start = samples.length - MAX_SEGMENT_SAMPLES
     samples = samples.subarray(start)
@@ -142,6 +142,8 @@ export const buildShazamFingerprint = (rawSamples: Int16Array): ShazamFingerprin
   const windowed = new Float32Array(FRAME_LENGTH)
   const fftReal = new Float32Array(FRAME_LENGTH)
   const fftImag = new Float32Array(FRAME_LENGTH)
+  const curPower = new Float32Array(BIN_COUNT)
+  const curSpread = new Float32Array(BIN_COUNT)
 
   const peaksByBand: ShazamPeak[][] = [[], [], [], []]
   let historyCount = 0
@@ -160,35 +162,36 @@ export const buildShazamFingerprint = (rawSamples: Int16Array): ShazamFingerprin
     }
     fft2048.realForward(windowed, fftReal, fftImag)
 
-    historyCount += 1
-    const currSlot = slotAtLag(0)
-    const power = powerHistory[currSlot]
-    const spread = spreadHistory[currSlot]
-
     for (let b = 0; b < BIN_COUNT; b++) {
       const re = fftReal[b]
       const im = fftImag[b]
       const p = (re * re + im * im) / 131072.0
-      power[b] = p > 1e-10 ? p : 1e-10
+      curPower[b] = p > 1e-10 ? p : 1e-10
     }
 
     // 3-bin horizontal max spread
     for (let b = 0; b < BIN_COUNT - 2; b++) {
-      const a = power[b]
-      const m = power[b + 1]
-      const c = power[b + 2]
-      spread[b] = a > m ? (a > c ? a : c) : m > c ? m : c
+      const a = curPower[b]
+      const m = curPower[b + 1]
+      const c = curPower[b + 2]
+      curSpread[b] = a > m ? (a > c ? a : c) : m > c ? m : c
     }
-    spread[BIN_COUNT - 2] = power[BIN_COUNT - 2]
-    spread[BIN_COUNT - 1] = power[BIN_COUNT - 1]
+    curSpread[BIN_COUNT - 2] = curPower[BIN_COUNT - 2]
+    curSpread[BIN_COUNT - 1] = curPower[BIN_COUNT - 1]
 
-    // Carry spread values backward to earlier frames
+    historyCount += 1
+
+    // Carry spread values backward to earlier frames BEFORE writing current slot (exact shazamio-core order)
     for (let li = 0; li < SPREAD_BACK_LAGS.length; li++) {
       const earlier = spreadHistory[slotAtLag(SPREAD_BACK_LAGS[li])]
       for (let b = 0; b < BIN_COUNT; b++) {
-        if (spread[b] > earlier[b]) earlier[b] = spread[b]
+        if (curSpread[b] > earlier[b]) earlier[b] = curSpread[b]
       }
     }
+
+    const currSlot = slotAtLag(0)
+    powerHistory[currSlot].set(curPower)
+    spreadHistory[currSlot].set(curSpread)
 
     if (historyCount > PEAK_LAG) {
       const frameIndex = historyCount - 1 - PEAK_LAG
@@ -375,8 +378,8 @@ export const recognizeWithShazam = async (
   if (fp.peakCount < 4) return []
 
   const url =
-    `https://amp.shazam.com/discovery/v5/zh/CN/android/-/tag/${randomUuid()}/${randomUuid()}` +
-    '?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3'
+    `https://amp.shazam.com/discovery/v5/zh/CN/iphone/-/tag/${randomUuid()}/${randomUuid()}` +
+    '?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&hubv5minorversion=v5.1&hidelb=true&video=v3'
 
   const payload = {
     timezone: 'Asia/Shanghai',
@@ -394,12 +397,13 @@ export const recognizeWithShazam = async (
     timeout,
     credentials: 'omit',
     headers: {
-      'X-Shazam-Platform': 'ANDROID',
+      'X-Shazam-Platform': 'IPHONE',
       'X-Shazam-AppVersion': '14.1.0',
       Accept: '*/*',
       'Content-Type': 'application/json',
       'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-      'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7 Build/TQ3A.230901.001)',
+      'User-Agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
     },
     body: payload,
   })

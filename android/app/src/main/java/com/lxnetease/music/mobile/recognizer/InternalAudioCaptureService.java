@@ -1,5 +1,6 @@
 package com.lxnetease.music.mobile.recognizer;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -7,6 +8,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -22,13 +24,16 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 import com.lxnetease.music.mobile.MainActivity;
 import com.lxnetease.music.mobile.R;
 
 /**
  * Foreground service that owns the Android 10+ MediaProjection session used to capture
- * internal device playback audio (e.g. while scrolling short videos) without microphone noise.
+ * internal device playback audio (e.g. while scrolling short videos) AND optionally
+ * maintains foreground microphone capability so background floating recognition can
+ * seamlessly fall back to microphone capture for apps that block AudioPlaybackCapture.
  */
 public class InternalAudioCaptureService extends Service {
   private static final String TAG = "InternalAudioService";
@@ -36,9 +41,22 @@ public class InternalAudioCaptureService extends Service {
   private static final int NOTIFICATION_ID = 49102;
 
   public static final String ACTION_START = "com.lxflow.music.recognizer.ACTION_START";
+  public static final String ACTION_START_MIC_ONLY = "com.lxflow.music.recognizer.ACTION_START_MIC_ONLY";
   public static final String ACTION_STOP = "com.lxflow.music.recognizer.ACTION_STOP";
   public static final String EXTRA_RESULT_CODE = "result_code";
   public static final String EXTRA_RESULT_DATA = "result_data";
+
+  public static final class CaptureTrack {
+    public final AudioRecord recorder;
+    public final int sampleRate;
+    public final int channelCount;
+
+    public CaptureTrack(AudioRecord recorder, int sampleRate, int channelCount) {
+      this.recorder = recorder;
+      this.sampleRate = sampleRate;
+      this.channelCount = channelCount;
+    }
+  }
 
   public interface SessionListener {
     void onProjectionReady();
@@ -51,6 +69,7 @@ public class InternalAudioCaptureService extends Service {
 
   private MediaProjection mediaProjection = null;
   private MediaProjection.Callback projectionCallback = null;
+  private volatile boolean micOnlyMode = false;
 
   public static void setSessionListener(@Nullable SessionListener listener) {
     sessionListener = listener;
@@ -59,6 +78,81 @@ public class InternalAudioCaptureService extends Service {
   public static boolean isProjectionActive() {
     InternalAudioCaptureService inst = activeInstance;
     return inst != null && inst.mediaProjection != null;
+  }
+
+  public static boolean isServiceActive() {
+    InternalAudioCaptureService inst = activeInstance;
+    return inst != null && (inst.mediaProjection != null || inst.micOnlyMode);
+  }
+
+  public static boolean isMicOnlyMode() {
+    InternalAudioCaptureService inst = activeInstance;
+    return inst != null && inst.micOnlyMode && inst.mediaProjection == null;
+  }
+
+  /**
+   * Probe device Audio HAL formats in descending compatibility order (48kHz Stereo first,
+   * matching Android AudioFlinger's native mixer output on almost all OEM ROMs) and create
+   * an AudioPlaybackCapture AudioRecord.
+   */
+  @Nullable
+  public static CaptureTrack createPlaybackCaptureTrack() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      return null;
+    }
+    InternalAudioCaptureService inst = activeInstance;
+    if (inst == null || inst.mediaProjection == null) {
+      return null;
+    }
+
+    int[][] profiles = new int[][]{
+      {48000, AudioFormat.CHANNEL_IN_STEREO, 2},
+      {44100, AudioFormat.CHANNEL_IN_STEREO, 2},
+      {48000, AudioFormat.CHANNEL_IN_MONO, 1},
+      {44100, AudioFormat.CHANNEL_IN_MONO, 1},
+      {16000, AudioFormat.CHANNEL_IN_MONO, 1},
+    };
+
+    for (int[] profile : profiles) {
+      int rate = profile[0];
+      int channelMask = profile[1];
+      int channels = profile[2];
+      try {
+        int minBuf = AudioRecord.getMinBufferSize(rate, channelMask, AudioFormat.ENCODING_PCM_16BIT);
+        if (minBuf <= 0) {
+          minBuf = rate * channels * 2 / 5;
+        }
+        int bufSize = Math.max(minBuf * 3, rate * channels * 2 / 4);
+
+        AudioPlaybackCaptureConfiguration config =
+          new AudioPlaybackCaptureConfiguration.Builder(inst.mediaProjection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build();
+
+        AudioFormat format = new AudioFormat.Builder()
+          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+          .setSampleRate(rate)
+          .setChannelMask(channelMask)
+          .build();
+
+        AudioRecord recorder = new AudioRecord.Builder()
+          .setAudioFormat(format)
+          .setBufferSizeInBytes(bufSize)
+          .setAudioPlaybackCaptureConfig(config)
+          .build();
+
+        if (recorder.getState() == AudioRecord.STATE_INITIALIZED) {
+          Log.i(TAG, "AudioPlaybackCapture initialized at " + rate + "Hz ch=" + channels + " buf=" + bufSize);
+          return new CaptureTrack(recorder, rate, channels);
+        }
+        recorder.release();
+      } catch (Exception err) {
+        Log.w(TAG, "AudioPlaybackCapture probe failed for " + rate + "Hz ch=" + channels + ": " + err.getMessage());
+      }
+    }
+    return null;
   }
 
   @Nullable
@@ -127,14 +221,30 @@ public class InternalAudioCaptureService extends Service {
       return START_NOT_STICKY;
     }
 
+    if (ACTION_START_MIC_ONLY.equals(intent.getAction())) {
+      releaseProjectionQuietly();
+      micOnlyMode = true;
+      try {
+        startAsForeground(true);
+        notifyReady();
+      } catch (Exception err) {
+        micOnlyMode = false;
+        Log.e(TAG, "Failed to promote mic-only floating service to foreground", err);
+        notifyError("无法启动悬浮识曲前台服务：" + err.getMessage());
+        stopSelf();
+      }
+      return START_NOT_STICKY;
+    }
+
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       notifyError("内录识曲需要 Android 10 及以上系统");
       stopSelf();
       return START_NOT_STICKY;
     }
 
+    micOnlyMode = false;
     try {
-      startAsForeground();
+      startAsForeground(false);
     } catch (Exception err) {
       Log.e(TAG, "Failed to promote service to foreground", err);
       notifyError("无法启动内录前台服务：" + err.getMessage());
@@ -187,7 +297,7 @@ public class InternalAudioCaptureService extends Service {
     return START_NOT_STICKY;
   }
 
-  private void startAsForeground() {
+  private void startAsForeground(boolean micOnly) {
     createNotificationChannel();
     Intent launchIntent = new Intent(this, MainActivity.class);
     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -200,9 +310,14 @@ public class InternalAudioCaptureService extends Service {
     stopIntent.setAction(ACTION_STOP);
     PendingIntent stopPending = PendingIntent.getService(this, 1, stopIntent, piFlags);
 
+    String title = micOnly ? "悬浮外放识曲已开启" : "悬浮内录识曲已开启";
+    String content = micOnly
+      ? "刷短视频或听外放时点击悬浮球即可后台识曲"
+      : "刷短视频时点击悬浮球即可识别内部播放歌曲（限制应用将自动切外放）";
+
     Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-      .setContentTitle("悬浮内录识曲已开启")
-      .setContentText("刷短视频时点击悬浮球即可识别手机内部播放的歌曲")
+      .setContentTitle(title)
+      .setContentText(content)
       .setSmallIcon(R.mipmap.ic_launcher)
       .setOngoing(true)
       .setSilent(true)
@@ -211,11 +326,36 @@ public class InternalAudioCaptureService extends Service {
       .addAction(0, "关闭悬浮识曲", stopPending)
       .build();
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    boolean hasRecordAudio =
+      ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+        == PackageManager.PERMISSION_GRANTED;
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      int fgsType = 0;
+      if (micOnly) {
+        fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+      } else {
+        fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+        if (hasRecordAudio) {
+          fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        }
+      }
+      try {
+        startForeground(NOTIFICATION_ID, notification, fgsType);
+      } catch (SecurityException secErr) {
+        // Fallback if OEM restricts combined FGS types on a specific ROM
+        if (!micOnly) {
+          Log.w(TAG, "Combined FGS type rejected, falling back to MEDIA_PROJECTION only", secErr);
+          startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+          throw secErr;
+        }
+      }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
         NOTIFICATION_ID,
         notification,
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        micOnly ? ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
       );
     } else {
       startForeground(NOTIFICATION_ID, notification);
@@ -231,7 +371,7 @@ public class InternalAudioCaptureService extends Service {
       "悬浮内录识曲",
       NotificationManager.IMPORTANCE_LOW
     );
-    channel.setDescription("用于在后台捕获手机内部播放的音乐旋律以进行听歌识曲");
+    channel.setDescription("用于在后台捕获手机内部播放或外放的音乐旋律以进行听歌识曲");
     channel.setSound(null, null);
     channel.enableVibration(false);
     nm.createNotificationChannel(channel);
@@ -255,6 +395,7 @@ public class InternalAudioCaptureService extends Service {
   }
 
   private void stopInternal(String reason) {
+    micOnlyMode = false;
     releaseProjectionQuietly();
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -285,6 +426,7 @@ public class InternalAudioCaptureService extends Service {
 
   @Override
   public void onDestroy() {
+    micOnlyMode = false;
     releaseProjectionQuietly();
     if (activeInstance == this) {
       activeInstance = null;

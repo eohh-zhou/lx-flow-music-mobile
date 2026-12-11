@@ -28,6 +28,8 @@ import {
   captureAudioSnapshot,
   isAudioRecognizerAvailable,
   isInternalAudioCaptureSupportedInBinary,
+  isNativeRecognizerEngineSupported,
+  recognizeCurrentBufferNative,
   startAudioCapture,
   stopAudioCapture,
   subscribeAudioLevel,
@@ -35,6 +37,7 @@ import {
 import {
   disableFloatingInternalRecognizer,
   enableFloatingInternalRecognizer,
+  enableFloatingMicRecognizer,
   refreshFloatingCapabilities,
   setFloatingEngineMode,
   startFloatingRecognition,
@@ -102,7 +105,7 @@ export default () => {
   const [level, setLevel] = useState(0)
   const [lowVolumeWarn, setLowVolumeWarn] = useState(false)
   const [statusText, setStatusText] = useState('点击开始听歌识曲')
-  const [hintText, setHintText] = useState('靠近音源效果更佳，支持 3~14 秒自动渐进识别')
+  const [hintText, setHintText] = useState('靠近音源效果更佳，支持 3~13 秒原生极速渐进识别')
   const [errorMsg, setErrorMsg] = useState('')
   const [results, setResults] = useState<RecognizedTrack[]>([])
   const [selectedIdx, setSelectedIdx] = useState(0)
@@ -114,6 +117,7 @@ export default () => {
 
   const sessionIdRef = useRef(0)
   const isListeningRef = useRef(false)
+  const inFlightStageRef = useRef(false)
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
   const maxPeakRef = useRef(0)
   const playableCacheRef = useRef<Map<string, LX.Music.MusicInfoOnline>>(new Map())
@@ -177,6 +181,7 @@ export default () => {
     async (nextPhase?: UiPhase) => {
       sessionIdRef.current += 1
       isListeningRef.current = false
+      inFlightStageRef.current = false
       clearScheduledTimers()
       stopPulseAnimation()
       setLevel(0)
@@ -186,7 +191,7 @@ export default () => {
         setPhase(nextPhase)
         if (nextPhase === 'idle') {
           setStatusText('点击开始听歌识曲')
-          setHintText('靠近音源效果更佳，支持 3~14 秒自动渐进识别')
+          setHintText('靠近音源效果更佳，支持 3~13 秒原生极速渐进识别')
         }
       }
     },
@@ -229,11 +234,22 @@ export default () => {
       setResults(floatingState.lastTracks)
       setSelectedIdx(0)
       setPhase('success')
-      setStatusText('悬浮内录识别成功')
-      setHintText(`共匹配到 ${floatingState.lastTracks.length} 个候选结果`)
+      setStatusText(
+        floatingState.lastCaptureSource === 'mic' ? '悬浮外放识别成功' : '悬浮内录识别成功'
+      )
+      const secText =
+        floatingState.lastElapsedMs > 0
+          ? ` · 匹配耗时 ${(floatingState.lastElapsedMs / 1000).toFixed(1)}s`
+          : ''
+      setHintText(`共匹配到 ${floatingState.lastTracks.length} 个候选结果${secText}`)
       setErrorMsg('')
     }
-  }, [floatingState.lastRecognizedAt, floatingState.lastTracks])
+  }, [
+    floatingState.lastCaptureSource,
+    floatingState.lastElapsedMs,
+    floatingState.lastRecognizedAt,
+    floatingState.lastTracks,
+  ])
 
   // Subscribe to native microphone RMS audio levels
   useEffect(() => {
@@ -244,9 +260,9 @@ export default () => {
       if (peak > maxPeakRef.current) maxPeakRef.current = peak
       setLevel(nextLevel)
       setElapsedMs(Math.max(0, Math.round(Number(ev.elapsedMs) || 0)))
-      if (ev.elapsedMs > 2600 && maxPeakRef.current < 0.035) {
+      if (ev.elapsedMs > 2600 && maxPeakRef.current < 0.015) {
         setLowVolumeWarn(true)
-      } else if (peak >= 0.05) {
+      } else if (peak >= 0.025) {
         setLowVolumeWarn(false)
       }
       Animated.timing(levelAnim, {
@@ -330,66 +346,93 @@ export default () => {
     startPulseAnimation()
 
     const activeMode = engineMode
+    const useNativeEngine = isNativeRecognizerEngineSupported()
     const runStage = async (idx: number) => {
       if (sessionIdRef.current !== seq || !isListeningRef.current) return
       const isFinal = idx === RECOGNITION_STAGE_MS.length - 1
+      if (inFlightStageRef.current && !isFinal) return
+      inFlightStageRef.current = true
       setStageIndex(idx + 1)
       setStatusText(
         idx === 0
           ? '正在快速捕捉旋律特征…'
           : isFinal
             ? '正在进行最终深度匹配…'
-            : `正在双引擎匹配曲库 (${idx + 1}/${RECOGNITION_STAGE_MS.length})…`
+            : `正在匹配曲库 (${idx + 1}/${RECOGNITION_STAGE_MS.length})…`
       )
       setHintText(
         activeMode === 'dual'
-          ? '网易云 + Shazam 并行识别中，录音持续进行'
+          ? '网易云 + Shazam 原生双引擎并行识别中，录音持续进行'
           : activeMode === 'netease'
             ? '正在使用网易云音频指纹引擎识别…'
             : '正在使用 Shazam 音频指纹引擎识别…'
       )
 
-      // Yield a tick so status text paints before synchronous DSP fingerprinting
-      await new Promise<void>((resolve) => setTimeout(resolve, 25))
-      if (sessionIdRef.current !== seq || !isListeningRef.current) return
-
       try {
-        const snapshot = await captureAudioSnapshot(15000)
-        if (sessionIdRef.current !== seq || !isListeningRef.current) return
-        const samples = decodePcm16LeBase64(snapshot.pcmBase64)
-        if (samples.length < 16000 * 2) {
-          if (isFinal) {
-            await stopSession('no_match')
-            setStatusText('采集到的音频过短')
-            setHintText('请确认手机麦克风未被占用，点击重试')
-          }
-          return
-        }
+        let tracks: RecognizedTrack[] = []
+        let allErrored = false
+        let errorSummary = ''
+        let matchElapsedMs = 0
 
-        const { tracks, attempts } = await recognizePcmDualEngine(samples, activeMode)
-        if (sessionIdRef.current !== seq || !isListeningRef.current) return
+        if (useNativeEngine) {
+          const nativeRes = await recognizeCurrentBufferNative(activeMode, 15000)
+          if (sessionIdRef.current !== seq || !isListeningRef.current) return
+          if (nativeRes.tooShort) {
+            if (isFinal) {
+              await stopSession('no_match')
+              setStatusText('采集到的音频过短')
+              setHintText('请确认手机麦克风未被占用，点击重试')
+            }
+            return
+          }
+          tracks = Array.isArray(nativeRes.tracks) ? nativeRes.tracks : []
+          allErrored = Boolean(nativeRes.allErrored)
+          errorSummary = nativeRes.errorSummary || ''
+          matchElapsedMs = Number(nativeRes.elapsedMs) || 0
+        } else {
+          await new Promise<void>((resolve) => setTimeout(resolve, 25))
+          if (sessionIdRef.current !== seq || !isListeningRef.current) return
+          const snapshot = await captureAudioSnapshot(15000)
+          if (sessionIdRef.current !== seq || !isListeningRef.current) return
+          const samples = decodePcm16LeBase64(snapshot.pcmBase64)
+          if (samples.length < 16000 * 2) {
+            if (isFinal) {
+              await stopSession('no_match')
+              setStatusText('采集到的音频过短')
+              setHintText('请确认手机麦克风未被占用，点击重试')
+            }
+            return
+          }
+          const t0 = Date.now()
+          const jsRes = await recognizePcmDualEngine(samples, activeMode)
+          if (sessionIdRef.current !== seq || !isListeningRef.current) return
+          tracks = jsRes.tracks
+          allErrored = jsRes.attempts.length > 0 && jsRes.attempts.every((a) => Boolean(a.error))
+          errorSummary = jsRes.attempts.map((a) => a.error).filter(Boolean).join('；')
+          matchElapsedMs = Date.now() - t0
+        }
 
         if (tracks.length > 0) {
           await stopSession('success')
           setResults(tracks)
           setSelectedIdx(0)
           setStatusText('识别成功')
-          setHintText(`共匹配到 ${tracks.length} 个候选结果`)
+          const costStr = matchElapsedMs > 0 ? ` · 匹配耗时 ${(matchElapsedMs / 1000).toFixed(1)}s` : ''
+          setHintText(`共匹配到 ${tracks.length} 个候选结果${costStr}`)
           void recordRecognitionHistory(tracks[0])
           return
         }
 
         if (isFinal) {
-          const allErrored = attempts.length > 0 && attempts.every((a) => Boolean(a.error))
           await stopSession(allErrored ? 'error' : 'no_match')
           if (allErrored) {
-            setErrorMsg(attempts.map((a) => a.error).filter(Boolean).join('；'))
+            setErrorMsg(errorSummary || '识曲网络请求失败')
             setStatusText('识曲服务连接异常')
             setHintText('请检查网络后重试，或切换单一识别引擎')
           } else {
             setStatusText('未能识别出这首歌')
             setHintText(
-              maxPeakRef.current < 0.04
+              maxPeakRef.current < 0.015
                 ? '环境声音偏小，建议调大外放音量并让手机更靠近扬声器后再试'
                 : '可以等到歌曲人声或副歌段落再试一次，或切换另一引擎'
             )
@@ -402,6 +445,10 @@ export default () => {
           setErrorMsg(err?.message || '识曲过程发生异常')
           setStatusText('识别中断')
           setHintText('请稍后重试')
+        }
+      } finally {
+        if (sessionIdRef.current === seq) {
+          inFlightStageRef.current = false
         }
       }
     }
@@ -512,13 +559,16 @@ export default () => {
     })
   }, [])
 
+  const isFloatingRunning =
+    floatingState.overlayVisible && (floatingState.projectionActive || floatingState.serviceActive)
+
   const handleToggleFloatingInternal = useCallback(async () => {
     if (floatingBusy) return
-    if (floatingState.overlayVisible && floatingState.projectionActive) {
+    if (isFloatingRunning) {
       setFloatingBusy(true)
       try {
         await disableFloatingInternalRecognizer()
-        toast('已关闭悬浮内录识曲')
+        toast('已关闭悬浮识曲球')
       } finally {
         setFloatingBusy(false)
       }
@@ -530,7 +580,7 @@ export default () => {
       return
     }
     if (!floatingState.supported) {
-      toast('手机内录识曲需要 Android 10 及以上系统')
+      toast('手机内录识曲需要 Android 10 及以上系统，可使用右侧「外放悬浮球」')
       return
     }
 
@@ -542,14 +592,31 @@ export default () => {
       } else if (outcome === 'cancelled') {
         toast('已取消内录授权')
       } else if (outcome === 'started') {
-        toast('悬浮识曲球已开启，切到短视频 App 点悬浮球即可识别')
+        toast('悬浮内录识曲球已开启，切到短视频 App 点悬浮球即可后台识别')
       }
     } catch (err: any) {
       toast(err?.message || '开启悬浮内录识曲失败')
     } finally {
       setFloatingBusy(false)
     }
-  }, [floatingBusy, floatingState.overlayVisible, floatingState.projectionActive, floatingState.supported])
+  }, [floatingBusy, floatingState.supported, isFloatingRunning])
+
+  const handleStartFloatingMicOnly = useCallback(async () => {
+    if (floatingBusy) return
+    setFloatingBusy(true)
+    try {
+      const outcome = await enableFloatingMicRecognizer()
+      if (outcome === 'needs_overlay_permission') {
+        toast('请先在系统设置中开启「显示在其他应用上层」权限，返回后再点一次即可')
+      } else {
+        toast('外放悬浮识曲球已开启，随时点悬浮球即可识曲')
+      }
+    } catch (err: any) {
+      toast(err?.message || '开启外放悬浮球失败')
+    } finally {
+      setFloatingBusy(false)
+    }
+  }, [floatingBusy])
 
   const renderPulseRing = (animVal: Animated.Value, key: string) => {
     const scale = animVal.interpolate({ inputRange: [0, 1], outputRange: [1, 2.25] })
@@ -731,10 +798,9 @@ export default () => {
                   style={[
                     styles.floatingStatusPill,
                     {
-                      backgroundColor:
-                        floatingState.overlayVisible && floatingState.projectionActive
-                          ? 'rgba(16, 185, 129, 0.14)'
-                          : c.card,
+                      backgroundColor: isFloatingRunning
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : c.card,
                     },
                   ]}
                 >
@@ -742,32 +808,29 @@ export default () => {
                     style={[
                       styles.floatingDot,
                       {
-                        backgroundColor:
-                          floatingState.overlayVisible && floatingState.projectionActive
-                            ? '#10B981'
-                            : c.muted,
+                        backgroundColor: isFloatingRunning ? '#10B981' : c.muted,
                       },
                     ]}
                   />
                   <Text
                     size={10}
-                    color={
-                      floatingState.overlayVisible && floatingState.projectionActive
-                        ? '#10B981'
-                        : c.muted
-                    }
+                    color={isFloatingRunning ? '#10B981' : c.muted}
                     style={{ fontWeight: '600' }}
                   >
                     {floatingState.isListening
-                      ? '内录识别中'
-                      : floatingState.overlayVisible && floatingState.projectionActive
-                        ? '运行中'
+                      ? floatingState.captureSource === 'mic'
+                        ? '外放识别中'
+                        : '内录识别中'
+                      : isFloatingRunning
+                        ? floatingState.micOnlyMode
+                          ? '外放运行中'
+                          : '内录运行中'
                         : '刷短视频专用'}
                   </Text>
                 </View>
               </View>
               <Text size={11} color={c.muted} numberOfLines={2}>
-                直接捕获手机内部播放的音频，刷抖音 / B 站 / 小红书时戴耳机也能点悬浮球识曲
+                后台原生全速识曲，刷抖音 / B 站 / 小红书戴耳机点悬浮球秒出结果，限制内录应用自动切外放
               </Text>
             </View>
           </View>
@@ -788,44 +851,28 @@ export default () => {
               style={[
                 styles.floatingPrimaryBtn,
                 {
-                  backgroundColor:
-                    floatingState.overlayVisible && floatingState.projectionActive
-                      ? c.card
-                      : c.accent,
-                  borderColor:
-                    floatingState.overlayVisible && floatingState.projectionActive
-                      ? c.line
-                      : c.accent,
+                  backgroundColor: isFloatingRunning ? c.card : c.accent,
+                  borderColor: isFloatingRunning ? c.line : c.accent,
                 },
               ]}
             >
               {floatingBusy ? (
                 <ActivityIndicator
                   size="small"
-                  color={
-                    floatingState.overlayVisible && floatingState.projectionActive
-                      ? c.text
-                      : c.onAccent
-                  }
+                  color={isFloatingRunning ? c.text : c.onAccent}
                 />
               ) : (
                 <Text
                   size={13}
-                  color={
-                    floatingState.overlayVisible && floatingState.projectionActive
-                      ? c.text
-                      : c.onAccent
-                  }
+                  color={isFloatingRunning ? c.text : c.onAccent}
                   style={{ fontWeight: '700' }}
                 >
-                  {floatingState.overlayVisible && floatingState.projectionActive
-                    ? '关闭悬浮识曲球'
-                    : '开启悬浮内录识曲'}
+                  {isFloatingRunning ? '关闭悬浮识曲球' : '开启悬浮内录识曲'}
                 </Text>
               )}
             </TouchableOpacity>
 
-            {floatingState.overlayVisible && floatingState.projectionActive ? (
+            {isFloatingRunning ? (
               <TouchableOpacity
                 activeOpacity={0.84}
                 disabled={floatingState.isListening}
@@ -835,14 +882,27 @@ export default () => {
                 style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
               >
                 <Text size={13} color={c.accent} style={{ fontWeight: '700' }}>
-                  {floatingState.isListening ? '识别中…' : '立即内录'}
+                  {floatingState.isListening ? '识别中…' : '立即识曲'}
                 </Text>
               </TouchableOpacity>
-            ) : null}
+            ) : (
+              <TouchableOpacity
+                activeOpacity={0.84}
+                disabled={floatingBusy}
+                onPress={() => {
+                  void handleStartFloatingMicOnly()
+                }}
+                style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
+              >
+                <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
+                  外放悬浮球
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <Text size={10} color={c.muted} style={{ lineHeight: 15 }}>
-            需 Android 10+ 且开启悬浮窗与内录授权；极少数主动禁止系统内录的应用可切回外放麦克风识别。
+            Android 14+ 默认全屏内录；若目标应用主动禁止系统内录，悬浮球将在 1.8 秒后自动切换外放麦克风拾音。
           </Text>
         </View>
 

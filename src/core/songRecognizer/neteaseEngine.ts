@@ -6,7 +6,7 @@
 import CryptoJS from 'crypto-js'
 import pako from 'pako'
 import { httpFetch } from '@/utils/request'
-import { downsample16kTo8kFloat32, Radix2FFT } from './fft'
+import { downsample16kTo8kFloat32, preprocessPcm16k, Radix2FFT } from './fft'
 import type { RecognizedTrack } from './types'
 
 const SAMPLE_RATE_HZ = 8000
@@ -126,7 +126,9 @@ export const extractNetEasePeaks = (samples8k: Float32Array): NetEasePeak[] => {
       const re = fftReal[bin]
       const im = fftImag[bin]
       const power = re * re + im * im
-      const val = Math.log(Math.sqrt(power > LOG_EPS ? power : LOG_EPS))
+      // Match official afp.wasm: take sqrt FIRST, then clamp magnitude >= LOG_EPS, then log
+      const mag = Math.sqrt(power)
+      const val = Math.log(mag > LOG_EPS ? mag : LOG_EPS)
       matrix[b * numFrames + f] = val
       sumAll += val
     }
@@ -167,29 +169,35 @@ export const extractNetEasePeaks = (samples8k: Float32Array): NetEasePeak[] => {
     return total / area
   }
 
-  // Step 4 & 5: 3x3 local maximum scan + interference filter
+  // Step 4 & 5: 3x3 local maximum scan (including borders, exact afp.wasm behavior) + interference filter
   const candidates: Array<{ b: number; f: number; val: number }> = []
-  for (let b = 1; b < NUM_BINS - 1; b++) {
-    const rowPrev = (b - 1) * numFrames
+  for (let b = 0; b < NUM_BINS; b++) {
+    const b0 = b > 0 ? b - 1 : 0
+    const b1 = b + 2 <= NUM_BINS ? b + 2 : NUM_BINS
     const rowCurr = b * numFrames
-    const rowNext = (b + 1) * numFrames
-    let f = 1
-    while (f < numFrames - 1) {
+    let f = 0
+    while (f < numFrames) {
       const v = matrix[rowCurr + f]
-      if (
-        v > 0 &&
-        v >= matrix[rowPrev + f - 1] &&
-        v >= matrix[rowPrev + f] &&
-        v >= matrix[rowPrev + f + 1] &&
-        v >= matrix[rowCurr + f - 1] &&
-        v >= matrix[rowCurr + f + 1] &&
-        v >= matrix[rowNext + f - 1] &&
-        v >= matrix[rowNext + f] &&
-        v >= matrix[rowNext + f + 1]
-      ) {
-        const localMean = rectMean(b - FILTER_F, b + FILTER_F, f - FILTER_T, f + FILTER_T)
-        if (localMean > 2 || v - localMean > 1) {
-          candidates.push({ b, f, val: v })
+      const f0 = f > 0 ? f - 1 : 0
+      const f1 = f + 2 <= numFrames ? f + 2 : numFrames
+
+      let hasGreater = false
+      for (let bb = b0; bb < b1 && !hasGreater; bb++) {
+        const rOff = bb * numFrames
+        for (let ff = f0; ff < f1; ff++) {
+          if (matrix[rOff + ff] > v) {
+            hasGreater = true
+            break
+          }
+        }
+      }
+
+      if (!hasGreater) {
+        if (v > 0) {
+          const localMean = rectMean(b - FILTER_F, b + FILTER_F, f - FILTER_T, f + FILTER_T)
+          if (localMean > 2 || v - localMean > 1) {
+            candidates.push({ b, f, val: v })
+          }
         }
         f += 2
       } else {
@@ -289,7 +297,8 @@ const uint8ArrayToWordArray = (bytes: Uint8Array): CryptoJS.lib.WordArray => {
  * Build encrypted base64 `audioFP` payload for NetEase Cloud Music audio match API.
  */
 export const buildNetEaseFingerprint = (samples16k: Int16Array): NetEaseFingerprint => {
-  const samples8k = downsample16kTo8kFloat32(samples16k)
+  const normalized = preprocessPcm16k(samples16k)
+  const samples8k = downsample16kTo8kFloat32(normalized)
   const { clip, formDuration, actualDuration } = adaptNetEaseClip(samples8k)
   if (!clip.length || formDuration <= 0) {
     return { audioFP: '', duration: 0, actualDuration, peakCount: 0 }
@@ -318,14 +327,12 @@ export const buildNetEaseFingerprint = (samples16k: Int16Array): NetEaseFingerpr
   }
 }
 
-const randomSessionId = (): string => {
-  const chars = '0123456789abcdef'
-  let out = ''
-  for (let i = 0; i < 16; i++) {
-    out += chars[Math.floor(Math.random() * 16)]
-  }
-  return out
-}
+const randomSessionId = (): string =>
+  'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
 
 export const parseNetEaseMatchResponse = (raw: any): RecognizedTrack[] => {
   if (!raw || typeof raw !== 'object') return []
@@ -396,7 +403,7 @@ export const recognizeWithNetEase = async (
     algorithmCode: 'shazam_v2',
     duration: String(fp.duration),
     rawdata: fp.audioFP,
-    times: '1',
+    times: '2',
     decrypt: '1',
   }
 
@@ -406,9 +413,11 @@ export const recognizeWithNetEase = async (
     credentials: 'omit',
     headers: {
       'User-Agent':
-        'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
       Origin: 'https://music.163.com',
       Referer: 'https://music.163.com/',
+      // Explicit anonymous cookie prevents request.js from injecting an expired user wy_cookie
+      cookie: 'os=android',
     },
     form,
   })

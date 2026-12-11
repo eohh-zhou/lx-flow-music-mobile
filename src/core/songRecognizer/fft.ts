@@ -97,6 +97,46 @@ export const decodePcm16LeBase64 = (base64: string): Int16Array => {
 }
 
 /**
+ * Remove DC offset and apply gentle RMS auto-gain normalization so distant or quiet
+ * microphone recordings maintain healthy SNR without clipping.
+ */
+export const preprocessPcm16k = (raw: Int16Array): Int16Array => {
+  const n = raw.length
+  if (!n) return raw
+
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += raw[i]
+  const mean = sum / n
+
+  let sumSq = 0
+  let maxAbs = 0
+  for (let i = 0; i < n; i++) {
+    const v = raw[i] - mean
+    sumSq += v * v
+    const a = v < 0 ? -v : v
+    if (a > maxAbs) maxAbs = a
+  }
+  const rms = Math.sqrt(sumSq / n)
+  if (rms < 2 || maxAbs < 4) return raw
+
+  const targetRms = 0.18 * 32768
+  const maxSafeGain = (0.92 * 32768) / maxAbs
+  const desiredGain = rms < targetRms ? Math.min(36, targetRms / rms) : 1
+  const gain = Math.min(maxSafeGain, Math.max(1, desiredGain))
+
+  if (Math.abs(mean) < 1 && gain <= 1.02) return raw
+
+  const out = new Int16Array(n)
+  for (let i = 0; i < n; i++) {
+    let v = Math.round((raw[i] - mean) * gain)
+    if (v > 32767) v = 32767
+    else if (v < -32768) v = -32768
+    out[i] = v
+  }
+  return out
+}
+
+/**
  * Downsample 16 kHz Int16 mono PCM to 8 kHz Float32 normalized to [-1, 1]
  * using a lightweight 3-tap anti-aliasing low-pass filter [0.25, 0.5, 0.25].
  */

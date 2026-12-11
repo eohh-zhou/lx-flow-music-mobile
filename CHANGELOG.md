@@ -1,5 +1,14 @@
 # LX Flow Music 安卓版更新日志
 
+## [1.0.2](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v1.0.2) - 2026-12-11
+
+### 底层重构「听歌识曲」与「悬浮内录识曲」
+
+- **Android 原生极速 DSP 引擎**：新增 `NativeFingerprintEngine` 与 `NativeRecognizerClient`，将双引擎 FFT 指纹计算与并发识曲从 JS 线程迁入原生后台线程池（~100ms 算完 6 秒双引擎指纹），彻底解决前台识曲卡死主线程与网络超时问题。
+- **精准算法修复与弱音/纯音乐增强**：修复网易云 AFP 算法 `sqrt` 截断顺序与边界峰值丢失 Bug，更新 Shazam v5.1 接口并采用网易云优先竞速策略；新增 DC 偏置消除 + 柔和 RMS 自动增益归一化及高保真麦克风源选择（`UNPROCESSED` / `VOICE_RECOGNITION`），显著提升弱音外放、纯音乐与短视频 BGM 识别率。
+- **悬浮内录识曲后台全原生重构**：全流程脱离 RN 后台受限定时器，切到抖音 / B 站 / 小红书等应用后稳定后台识曲；Android 14/15 默认锁定「共享整个屏幕」；内录自动探测 `48kHz / 44.1kHz Stereo` 并实时抗混叠重采样到 `16kHz`。
+- **禁用内录应用 1.8 秒自动热切外放 & 外放悬浮球**：前台服务升级为 `mediaProjection|microphone`，遇屏蔽内录的应用自动热切外放麦克风识曲；同时新增免录屏授权的「外放悬浮球」模式。
+
 ## [1.0.1](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v1.0.1) - 2026-12-11
 
 ### 修复系统相册选图、自定义头像/背景加载、全宽贴底底栏与播放条体验

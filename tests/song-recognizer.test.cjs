@@ -122,6 +122,22 @@ test('Radix2FFT locates pure sine frequency bin accurately and PCM utilities dec
 
   assert.equal(fft.computePcmLoudness(new Int16Array(100)), 0)
   assert.ok(fft.computePcmLoudness(s16) > 0.5)
+
+  // Quiet recording with DC offset gets normalized cleanly without clipping
+  const quiet = new Int16Array(4000)
+  for (let i = 0; i < quiet.length; i++) {
+    quiet[i] = Math.round(500 + 80 * Math.sin((2 * Math.PI * 440 * i) / 16000))
+  }
+  const norm = fft.preprocessPcm16k(quiet)
+  let normMean = 0
+  let normMax = 0
+  for (let i = 0; i < norm.length; i++) {
+    normMean += norm[i]
+    if (Math.abs(norm[i]) > normMax) normMax = Math.abs(norm[i])
+  }
+  normMean /= norm.length
+  assert.ok(Math.abs(normMean) < 20, `expected DC removed, mean=${normMean}`)
+  assert.ok(normMax > 2000 && normMax <= 32767, `expected quiet audio boosted safely, max=${normMax}`)
 })
 
 test('Shazam fingerprint produces valid CRC32 header, data URI, and parses track metadata cleanly', () => {
@@ -477,7 +493,7 @@ test('Android native module, manifest permission, navigation and UI entry points
   assert.match(screenSrc, /enableFloatingInternalRecognizer/)
 })
 
-test('internal audio capture service, floating overlay, and background controller are properly wired', () => {
+test('internal audio capture service, native DSP engine, floating overlay, and background controller are properly wired', () => {
   const manifest = fs.readFileSync(
     path.join(mobileRoot, 'android/app/src/main/AndroidManifest.xml'),
     'utf8'
@@ -485,8 +501,9 @@ test('internal audio capture service, floating overlay, and background controlle
   assert.match(manifest, /android\.permission\.SYSTEM_ALERT_WINDOW/)
   assert.match(manifest, /android\.permission\.FOREGROUND_SERVICE/)
   assert.match(manifest, /android\.permission\.FOREGROUND_SERVICE_MEDIA_PROJECTION/)
+  assert.match(manifest, /android\.permission\.FOREGROUND_SERVICE_MICROPHONE/)
   assert.match(manifest, /InternalAudioCaptureService/)
-  assert.match(manifest, /android:foregroundServiceType="mediaProjection"/)
+  assert.match(manifest, /android:foregroundServiceType="mediaProjection\|microphone"/)
 
   const serviceJava = fs.readFileSync(
     path.join(
@@ -497,8 +514,34 @@ test('internal audio capture service, floating overlay, and background controlle
   )
   assert.match(serviceJava, /AudioPlaybackCaptureConfiguration/)
   assert.match(serviceJava, /FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION/)
+  assert.match(serviceJava, /FOREGROUND_SERVICE_TYPE_MICROPHONE/)
+  assert.match(serviceJava, /createPlaybackCaptureTrack/)
+  assert.match(serviceJava, /CHANNEL_IN_STEREO/)
+  assert.match(serviceJava, /ACTION_START_MIC_ONLY/)
   assert.match(serviceJava, /MediaProjection\.Callback/)
   assert.match(serviceJava, /registerCallback/)
+
+  const nativeEngineJava = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/com/lxnetease/music/mobile/recognizer/NativeFingerprintEngine.java'
+    ),
+    'utf8'
+  )
+  assert.match(nativeEngineJava, /preprocessPcm16k/)
+  assert.match(nativeEngineJava, /buildShazamFingerprint/)
+  assert.match(nativeEngineJava, /buildNetEaseFingerprint/)
+  assert.match(nativeEngineJava, /hyai_1\.2\.0_client_1\.0\.0/)
+
+  const nativeClientJava = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/com/lxnetease/music/mobile/recognizer/NativeRecognizerClient.java'
+    ),
+    'utf8'
+  )
+  assert.match(nativeClientJava, /interface\.music\.163\.com\/api\/music\/audio\/match/)
+  assert.match(nativeClientJava, /amp\.shazam\.com\/discovery\/v5/)
 
   const overlayJava = fs.readFileSync(
     path.join(
@@ -519,10 +562,17 @@ test('internal audio capture service, floating overlay, and background controlle
     'utf8'
   )
   assert.match(moduleJava, /public void requestInternalCapturePermission\(Promise promise\)/)
+  assert.match(moduleJava, /MediaProjectionConfig\.createConfigForDefaultDisplay/)
   assert.match(moduleJava, /public void startInternalRecording\(Promise promise\)/)
+  assert.match(moduleJava, /public void recognizeCurrentBuffer\(/)
+  assert.match(moduleJava, /public void startNativeFloatingRecognition\(Promise promise\)/)
+  assert.match(moduleJava, /public void startMicOnlyFloatingSession\(Promise promise\)/)
+  assert.match(moduleJava, /triggerFloatingMicFallback/)
+  assert.match(moduleJava, /Pcm16kResampler/)
   assert.match(moduleJava, /public void showFloatingOverlay\(Promise promise\)/)
   assert.match(moduleJava, /public void updateFloatingOverlayState\(/)
   assert.match(moduleJava, /audioRecognizerOverlayAction/)
+  assert.match(moduleJava, /audioRecognizerNativeResult/)
 
   const homeSrc = fs.readFileSync(
     path.join(mobileRoot, 'src/screens/Home/index.tsx'),
@@ -534,20 +584,38 @@ test('internal audio capture service, floating overlay, and background controlle
     react: { useEffect: () => {}, useState: (init) => [typeof init === 'function' ? init() : init, () => {}] },
     '@/core/common': { setNavActiveId: () => {} },
     './fft': { decodePcm16LeBase64: () => new Float32Array(0) },
-    './service': { RECOGNITION_STAGE_MS: [3200], recognizePcmDualEngine: async () => ({ tracks: [], attempts: [] }) },
+    './service': { RECOGNITION_STAGE_MS: [3000], recognizePcmDualEngine: async () => ({ tracks: [], attempts: [] }) },
     './history': { recordRecognitionHistory: async () => {} },
     '@/utils/nativeModules/audioRecognizer': {
       bringAppToFront: async () => true,
       captureAudioSnapshot: async () => ({ pcmBase64: '', sampleRate: 16000, durationMs: 0, sampleCount: 0 }),
       checkOverlayPermission: async () => true,
-      getInternalCaptureCapabilities: async () => ({ supported: true, hasOverlayPermission: true, isProjectionActive: false, isOverlayVisible: false, sdkInt: 35 }),
+      getInternalCaptureCapabilities: async () => ({
+        supported: true,
+        hasOverlayPermission: true,
+        isProjectionActive: false,
+        isServiceActive: false,
+        isMicOnlyMode: false,
+        isOverlayVisible: false,
+        isFloatingListening: false,
+        nativeEngineSupported: true,
+        sdkInt: 35,
+      }),
+      getLastNativeResult: async () => null,
+      isNativeRecognizerEngineSupported: () => true,
       openOverlayPermissionSettings: async () => true,
       requestInternalCapturePermission: async () => ({ granted: true, active: true }),
+      setNativeFloatingEngineMode: () => {},
       showFloatingOverlay: async () => true,
       startAudioCapture: async () => ({ sampleRate: 16000, recording: true }),
+      startMicOnlyFloatingSession: async () => ({ granted: true, active: false, serviceActive: true, micOnly: true }),
+      startNativeFloatingRecognition: async () => true,
       stopAudioCapture: async () => ({ sampleRate: 16000, sampleCount: 0, durationMs: 0 }),
       stopInternalCaptureSession: async () => true,
+      stopNativeFloatingRecognition: async () => true,
       subscribeAudioLevel: () => () => {},
+      subscribeFloatingState: () => () => {},
+      subscribeNativeResult: () => () => {},
       subscribeOverlayAction: () => () => {},
       subscribeProjectionState: () => () => {},
       updateFloatingOverlayState: async () => true,

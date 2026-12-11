@@ -1,4 +1,5 @@
 import { NativeEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native'
+import type { RecognitionEngineMode, RecognizedTrack } from '@/core/songRecognizer/types'
 
 export type AudioCaptureSource = 'mic' | 'internal'
 
@@ -21,8 +22,43 @@ export interface InternalCaptureCapabilities {
   supported: boolean
   hasOverlayPermission: boolean
   isProjectionActive: boolean
+  isServiceActive?: boolean
+  isMicOnlyMode?: boolean
   isOverlayVisible: boolean
+  isFloatingListening?: boolean
+  nativeEngineSupported?: boolean
+  activeCaptureSource?: AudioCaptureSource
+  statusMessage?: string
   sdkInt: number
+}
+
+export interface NativeRecognitionResult {
+  tracks: RecognizedTrack[]
+  allErrored: boolean
+  errorSummary: string
+  neteasePeaks: number
+  shazamPeaks: number
+  elapsedMs: number
+  sampleDurationMs: number
+  captureSource: AudioCaptureSource
+  tooShort?: boolean
+}
+
+export interface NativeResultEvent {
+  tracks: RecognizedTrack[]
+  recognizedAt: number
+  captureSource: AudioCaptureSource
+  elapsedMs: number
+}
+
+export interface NativeFloatingStateEvent {
+  isListening: boolean
+  captureSource: AudioCaptureSource
+  statusMessage: string
+  overlayVisible: boolean
+  projectionActive: boolean
+  serviceActive: boolean
+  micOnlyMode: boolean
 }
 
 export type OverlayActionType = 'start' | 'stop' | 'close' | 'dismissPill' | 'openResult'
@@ -33,10 +69,29 @@ interface NativeAudioRecognizerModule {
   startInternalRecording?: () => Promise<{ sampleRate: number; recording: boolean; source?: string }>
   getSnapshot: (maxDurationMs: number) => Promise<AudioSnapshot>
   stopRecording: () => Promise<{ sampleRate: number; sampleCount: number; durationMs: number }>
+  recognizeCurrentBuffer?: (
+    mode: RecognitionEngineMode,
+    maxDurationMs: number
+  ) => Promise<NativeRecognitionResult>
+  setFloatingEngineMode?: (mode: RecognitionEngineMode) => void
+  startNativeFloatingRecognition?: () => Promise<boolean>
+  stopNativeFloatingRecognition?: () => Promise<boolean>
+  startMicOnlyFloatingSession?: () => Promise<{
+    granted: boolean
+    active: boolean
+    serviceActive?: boolean
+    micOnly?: boolean
+  }>
+  getLastNativeResult?: () => Promise<NativeResultEvent>
   getInternalCaptureCapabilities?: () => Promise<InternalCaptureCapabilities>
   checkOverlayPermission?: () => Promise<boolean>
   openOverlayPermissionSettings?: () => Promise<boolean>
-  requestInternalCapturePermission?: () => Promise<{ granted: boolean; active: boolean }>
+  requestInternalCapturePermission?: () => Promise<{
+    granted: boolean
+    active: boolean
+    serviceActive?: boolean
+    micOnly?: boolean
+  }>
   showFloatingOverlay?: () => Promise<boolean>
   hideFloatingOverlay?: () => Promise<boolean>
   updateFloatingOverlayState?: (
@@ -54,6 +109,9 @@ const nativeModule = NativeModules.AudioRecognizerModule as NativeAudioRecognize
 const emitter = nativeModule ? new NativeEventEmitter(nativeModule as any) : null
 
 export const isAudioRecognizerAvailable = (): boolean => Boolean(nativeModule)
+
+export const isNativeRecognizerEngineSupported = (): boolean =>
+  Boolean(nativeModule && typeof nativeModule.recognizeCurrentBuffer === 'function')
 
 export const isInternalAudioCaptureSupportedInBinary = (): boolean =>
   Boolean(
@@ -81,7 +139,11 @@ export const getInternalCaptureCapabilities = async (): Promise<InternalCaptureC
       supported: false,
       hasOverlayPermission: false,
       isProjectionActive: false,
+      isServiceActive: false,
+      isMicOnlyMode: false,
       isOverlayVisible: false,
+      isFloatingListening: false,
+      nativeEngineSupported: false,
       sdkInt: typeof Platform.Version === 'number' ? Platform.Version : 0,
     }
   }
@@ -122,6 +184,7 @@ export const requestPostNotificationPermissionIfNeeded = async (): Promise<void>
 export const requestInternalCapturePermission = async (): Promise<{
   granted: boolean
   active: boolean
+  serviceActive?: boolean
 }> => {
   if (!isInternalAudioCaptureSupportedInBinary() || !nativeModule?.requestInternalCapturePermission) {
     throw new Error('当前安装包尚未包含手机内录模块，请重新编译或升级至最新版本')
@@ -132,6 +195,23 @@ export const requestInternalCapturePermission = async (): Promise<{
   }
   await requestPostNotificationPermissionIfNeeded()
   return nativeModule.requestInternalCapturePermission()
+}
+
+export const startMicOnlyFloatingSession = async (): Promise<{
+  granted: boolean
+  active: boolean
+  serviceActive?: boolean
+  micOnly?: boolean
+}> => {
+  if (!nativeModule?.startMicOnlyFloatingSession) {
+    throw new Error('当前安装包不支持外放悬浮识曲，请更新至最新版本')
+  }
+  const granted = await requestMicrophonePermission()
+  if (!granted) {
+    throw new Error('未获得麦克风录音权限，请在系统设置中允许录音后重试')
+  }
+  await requestPostNotificationPermissionIfNeeded()
+  return nativeModule.startMicOnlyFloatingSession()
 }
 
 export const startAudioCapture = async (
@@ -151,6 +231,37 @@ export const startAudioCapture = async (
     return nativeModule.startInternalRecording()
   }
   return nativeModule.startRecording()
+}
+
+export const recognizeCurrentBufferNative = async (
+  mode: RecognitionEngineMode = 'dual',
+  maxDurationMs = 15000
+): Promise<NativeRecognitionResult> => {
+  if (!nativeModule?.recognizeCurrentBuffer) {
+    throw new Error('当前安装包未包含原生极速识曲引擎')
+  }
+  return nativeModule.recognizeCurrentBuffer(mode, maxDurationMs)
+}
+
+export const setNativeFloatingEngineMode = (mode: RecognitionEngineMode): void => {
+  nativeModule?.setFloatingEngineMode?.(mode)
+}
+
+export const startNativeFloatingRecognition = async (): Promise<boolean> => {
+  if (!nativeModule?.startNativeFloatingRecognition) {
+    throw new Error('当前安装包不支持原生后台悬浮识曲')
+  }
+  return nativeModule.startNativeFloatingRecognition()
+}
+
+export const stopNativeFloatingRecognition = async (): Promise<boolean> => {
+  if (!nativeModule?.stopNativeFloatingRecognition) return false
+  return nativeModule.stopNativeFloatingRecognition()
+}
+
+export const getLastNativeResult = async (): Promise<NativeResultEvent | null> => {
+  if (!nativeModule?.getLastNativeResult) return null
+  return nativeModule.getLastNativeResult()
 }
 
 export const showFloatingOverlay = async (): Promise<boolean> => {
@@ -221,5 +332,21 @@ export const subscribeProjectionState = (
 ): (() => void) => {
   if (!emitter) return () => {}
   const sub = emitter.addListener('audioRecognizerProjectionState', listener)
+  return () => sub.remove()
+}
+
+export const subscribeNativeResult = (
+  listener: (event: NativeResultEvent) => void
+): (() => void) => {
+  if (!emitter) return () => {}
+  const sub = emitter.addListener('audioRecognizerNativeResult', listener)
+  return () => sub.remove()
+}
+
+export const subscribeFloatingState = (
+  listener: (event: NativeFloatingStateEvent) => void
+): (() => void) => {
+  if (!emitter) return () => {}
+  const sub = emitter.addListener('audioRecognizerFloatingState', listener)
   return () => sub.remove()
 }

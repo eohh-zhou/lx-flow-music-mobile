@@ -56,7 +56,7 @@ public class FloatingRecognizerOverlay {
 
   private ObjectAnimator pulseAnimator = null;
   private String currentState = "idle";
-  private boolean visible = false;
+  private volatile boolean visible = false;
 
   // Drag tracking
   private int touchStartX = 0;
@@ -76,12 +76,20 @@ public class FloatingRecognizerOverlay {
   }
 
   public void show() {
+    show(null);
+  }
+
+  public void show(final Runnable onDone) {
     mainHandler.post(() -> {
       if (visible && rootContainer != null) {
         applyState("idle", "", "");
+        if (onDone != null) onDone.run();
         return;
       }
-      if (windowManager == null) return;
+      if (windowManager == null) {
+        if (onDone != null) onDone.run();
+        return;
+      }
       try {
         buildViews();
         DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
@@ -108,6 +116,8 @@ public class FloatingRecognizerOverlay {
         Log.e(TAG, "Failed to add floating recognizer overlay", err);
         visible = false;
         rootContainer = null;
+      } finally {
+        if (onDone != null) onDone.run();
       }
     });
   }
@@ -229,7 +239,7 @@ public class FloatingRecognizerOverlay {
     pillTitle.setTypeface(Typeface.DEFAULT_BOLD);
     pillTitle.setSingleLine(true);
     pillTitle.setEllipsize(TextUtils.TruncateAt.END);
-    pillTitle.setMaxWidth(dp(190));
+    pillTitle.setMaxWidth(dp(210));
     textCol.addView(pillTitle);
 
     pillSubtitle = new TextView(appContext);
@@ -237,7 +247,7 @@ public class FloatingRecognizerOverlay {
     pillSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
     pillSubtitle.setSingleLine(true);
     pillSubtitle.setEllipsize(TextUtils.TruncateAt.END);
-    pillSubtitle.setMaxWidth(dp(190));
+    pillSubtitle.setMaxWidth(dp(210));
     textCol.addView(pillSubtitle);
 
     pillGroup.addView(textCol, textColLp);
@@ -396,7 +406,7 @@ public class FloatingRecognizerOverlay {
   private void keepInsideScreenBounds() {
     if (windowParams == null || windowManager == null || rootContainer == null) return;
     DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
-    int pillEstimatedW = dp(264);
+    int pillEstimatedW = dp(286);
     if (windowParams.x + pillEstimatedW > dm.widthPixels - dp(10)) {
       windowParams.x = Math.max(dp(10), dm.widthPixels - pillEstimatedW - dp(10));
     }

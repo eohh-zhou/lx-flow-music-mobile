@@ -5,17 +5,27 @@ import { RECOGNITION_STAGE_MS, recognizePcmDualEngine } from './service'
 import { recordRecognitionHistory } from './history'
 import type { RecognitionEngineMode, RecognizedTrack } from './types'
 import {
+  type AudioCaptureSource,
+  type InternalCaptureCapabilities,
   bringAppToFront,
   captureAudioSnapshot,
   checkOverlayPermission,
   getInternalCaptureCapabilities,
+  getLastNativeResult,
+  isNativeRecognizerEngineSupported,
   openOverlayPermissionSettings,
   requestInternalCapturePermission,
+  setNativeFloatingEngineMode,
   showFloatingOverlay,
   startAudioCapture,
+  startMicOnlyFloatingSession,
+  startNativeFloatingRecognition,
   stopAudioCapture,
   stopInternalCaptureSession,
+  stopNativeFloatingRecognition,
   subscribeAudioLevel,
+  subscribeFloatingState,
+  subscribeNativeResult,
   subscribeOverlayAction,
   subscribeProjectionState,
   updateFloatingOverlayState,
@@ -25,27 +35,37 @@ export interface FloatingRecognizerSnapshot {
   supported: boolean
   hasOverlayPermission: boolean
   projectionActive: boolean
+  serviceActive: boolean
+  micOnlyMode: boolean
   overlayVisible: boolean
   isListening: boolean
+  captureSource: AudioCaptureSource
   engineMode: RecognitionEngineMode
   statusMessage: string
   lastTracks: RecognizedTrack[]
   lastRecognizedAt: number
+  lastCaptureSource: AudioCaptureSource
+  lastElapsedMs: number
 }
 
 const DEFAULT_SNAPSHOT: FloatingRecognizerSnapshot = {
   supported: true,
   hasOverlayPermission: false,
   projectionActive: false,
+  serviceActive: false,
+  micOnlyMode: false,
   overlayVisible: false,
   isListening: false,
+  captureSource: 'internal',
   engineMode: 'dual',
   statusMessage: '',
   lastTracks: [],
   lastRecognizedAt: 0,
+  lastCaptureSource: 'internal',
+  lastElapsedMs: 0,
 }
 
-export const INTERNAL_SILENCE_PEAK_THRESHOLD = 0.002
+export const INTERNAL_SILENCE_PEAK_THRESHOLD = 0.0012
 
 export const buildInternalNoMatchReason = (maxPeak: number): { title: string; subtitle: string } => {
   if (maxPeak < INTERNAL_SILENCE_PEAK_THRESHOLD) {
@@ -70,6 +90,7 @@ let autoDismissTimer: ReturnType<typeof setTimeout> | null = null
 let activePeak = 0
 let lastLevelUpdateMs = 0
 let inStageMatching = false
+let lastRecordedNativeTs = 0
 
 const emit = () => {
   const snap: FloatingRecognizerSnapshot = {
@@ -93,34 +114,85 @@ const clearTimers = () => {
   }
 }
 
+const applyNativeRecognitionResult = (payload: {
+  tracks?: RecognizedTrack[]
+  recognizedAt?: number
+  captureSource?: AudioCaptureSource
+  elapsedMs?: number
+}) => {
+  const tracks = Array.isArray(payload?.tracks) ? payload.tracks : []
+  const recognizedAt = Number(payload?.recognizedAt) || 0
+  if (!tracks.length || !recognizedAt || recognizedAt <= lastRecordedNativeTs) return
+
+  lastRecordedNativeTs = recognizedAt
+  const top = tracks[0]
+  const captureSource: AudioCaptureSource = payload.captureSource === 'mic' ? 'mic' : 'internal'
+  void recordRecognitionHistory(top)
+  patchState({
+    isListening: false,
+    lastTracks: tracks,
+    lastRecognizedAt: recognizedAt,
+    lastCaptureSource: captureSource,
+    lastElapsedMs: Number(payload.elapsedMs) || 0,
+    statusMessage: `已识别：${top.title} - ${top.artist}`,
+  })
+}
+
 export const getFloatingRecognizerSnapshot = (): FloatingRecognizerSnapshot => ({
   ...state,
   lastTracks: [...state.lastTracks],
 })
 
 export const setFloatingEngineMode = (mode: RecognitionEngineMode) => {
+  setNativeFloatingEngineMode(mode)
   if (state.engineMode === mode) return
   patchState({ engineMode: mode })
 }
 
 export const refreshFloatingCapabilities = async (): Promise<FloatingRecognizerSnapshot> => {
-  const caps = await getInternalCaptureCapabilities().catch(() => ({
+  const caps: InternalCaptureCapabilities = await getInternalCaptureCapabilities().catch(() => ({
     supported: false,
     hasOverlayPermission: false,
     isProjectionActive: false,
+    isServiceActive: false,
+    isMicOnlyMode: false,
     isOverlayVisible: false,
+    isFloatingListening: false,
+    nativeEngineSupported: false,
     sdkInt: 0,
   }))
   patchState({
     supported: caps.supported,
     hasOverlayPermission: caps.hasOverlayPermission,
     projectionActive: caps.isProjectionActive,
+    serviceActive: Boolean(caps.isServiceActive ?? caps.isProjectionActive),
+    micOnlyMode: Boolean(caps.isMicOnlyMode),
     overlayVisible: caps.isOverlayVisible,
+    isListening: Boolean(caps.isFloatingListening ?? state.isListening),
+    captureSource: caps.activeCaptureSource === 'mic' ? 'mic' : 'internal',
+    statusMessage: caps.statusMessage ?? state.statusMessage,
   })
+
+  if (isNativeRecognizerEngineSupported()) {
+    const latest = await getLastNativeResult().catch(() => null)
+    if (latest) {
+      applyNativeRecognitionResult(latest)
+    }
+  }
+
   return getFloatingRecognizerSnapshot()
 }
 
 export const stopFloatingListening = async (collapseToOrb = true) => {
+  if (isNativeRecognizerEngineSupported()) {
+    await stopNativeFloatingRecognition().catch(() => {})
+    patchState({ isListening: false })
+    if (collapseToOrb && state.overlayVisible) {
+      await updateFloatingOverlayState('idle', '', '').catch(() => {})
+    }
+    return
+  }
+
   sessionSeq += 1
   inStageMatching = false
   clearTimers()
@@ -134,6 +206,15 @@ export const stopFloatingListening = async (collapseToOrb = true) => {
 }
 
 export const startFloatingRecognition = async () => {
+  // Primary path: delegate the entire background capture + fingerprinting + matching lifecycle
+  // to Android native threads so it NEVER freezes when the app is in the background.
+  if (isNativeRecognizerEngineSupported()) {
+    setNativeFloatingEngineMode(state.engineMode)
+    await startNativeFloatingRecognition()
+    return
+  }
+
+  // Legacy JS fallback for older APK binaries without native fingerprinting
   if (!state.projectionActive) {
     patchState({ statusMessage: '内录授权未激活，请回到应用重新开启悬浮内录' })
     await updateFloatingOverlayState('message', '内录授权已失效', '请返回应用重新开启').catch(() => {})
@@ -208,6 +289,7 @@ export const startFloatingRecognition = async () => {
         patchState({
           lastTracks: tracks,
           lastRecognizedAt: Date.now(),
+          lastCaptureSource: 'internal',
           statusMessage: `已识别：${top.title} - ${top.artist}`,
         })
         await updateFloatingOverlayState(
@@ -279,11 +361,40 @@ export const enableFloatingInternalRecognizer = async (): Promise<
     return 'cancelled'
   }
 
+  setNativeFloatingEngineMode(state.engineMode)
   await showFloatingOverlay()
   patchState({
     projectionActive: true,
+    serviceActive: true,
+    micOnlyMode: false,
     overlayVisible: true,
-    statusMessage: '悬浮识曲球已开启，切到短视频 App 点悬浮球即可识曲',
+    captureSource: 'internal',
+    statusMessage: '悬浮内录识曲球已开启，切到抖音 / B 站等 App 点悬浮球即可后台识别',
+  })
+  return 'started'
+}
+
+export const enableFloatingMicRecognizer = async (): Promise<
+  'started' | 'needs_overlay_permission'
+> => {
+  const hasOverlay = await checkOverlayPermission()
+  if (!hasOverlay) {
+    patchState({ hasOverlayPermission: false })
+    await openOverlayPermissionSettings()
+    return 'needs_overlay_permission'
+  }
+
+  patchState({ hasOverlayPermission: true })
+  await startMicOnlyFloatingSession()
+  setNativeFloatingEngineMode(state.engineMode)
+  await showFloatingOverlay()
+  patchState({
+    projectionActive: false,
+    serviceActive: true,
+    micOnlyMode: true,
+    overlayVisible: true,
+    captureSource: 'mic',
+    statusMessage: '悬浮外放识曲球已开启，无需录屏授权，随时点悬浮球即可识曲',
   })
   return 'started'
 }
@@ -295,6 +406,8 @@ export const disableFloatingInternalRecognizer = async () => {
   patchState({
     isListening: false,
     projectionActive: false,
+    serviceActive: false,
+    micOnlyMode: false,
     overlayVisible: false,
     statusMessage: '',
   })
@@ -304,9 +417,30 @@ export const initFloatingRecognizerController = () => {
   if (initialized) return
   initialized = true
 
+  setNativeFloatingEngineMode(state.engineMode)
   void refreshFloatingCapabilities()
 
+  // Native background recognition result event
+  subscribeNativeResult((ev) => {
+    applyNativeRecognitionResult(ev)
+  })
+
+  // Native background floating state updates (including automatic internal -> mic hot-switch)
+  subscribeFloatingState((ev) => {
+    patchState({
+      isListening: Boolean(ev.isListening),
+      captureSource: ev.captureSource === 'mic' ? 'mic' : 'internal',
+      statusMessage: ev.statusMessage ?? '',
+      overlayVisible: Boolean(ev.overlayVisible),
+      projectionActive: Boolean(ev.projectionActive),
+      serviceActive: Boolean(ev.serviceActive),
+      micOnlyMode: Boolean(ev.micOnlyMode),
+    })
+  })
+
+  // Legacy JS level updates (only used on older APKs without native engine)
   subscribeAudioLevel((ev) => {
+    if (isNativeRecognizerEngineSupported()) return
     if (!state.isListening || ev.source !== 'internal') return
     const peak = Math.max(0, Math.min(1, Number(ev.peak) || 0))
     if (peak > activePeak) activePeak = peak
@@ -325,33 +459,56 @@ export const initFloatingRecognizerController = () => {
   })
 
   subscribeOverlayAction(({ action }) => {
+    const nativeHandled = isNativeRecognizerEngineSupported()
     if (action === 'start') {
-      void startFloatingRecognition()
+      if (!nativeHandled) void startFloatingRecognition()
     } else if (action === 'stop') {
-      void stopFloatingListening(true)
+      if (!nativeHandled) void stopFloatingListening(true)
     } else if (action === 'dismissPill') {
-      void updateFloatingOverlayState('idle', '', '').catch(() => {})
+      if (!nativeHandled) void updateFloatingOverlayState('idle', '', '').catch(() => {})
     } else if (action === 'close') {
-      void disableFloatingInternalRecognizer()
+      if (nativeHandled) {
+        patchState({
+          isListening: false,
+          projectionActive: false,
+          serviceActive: false,
+          micOnlyMode: false,
+          overlayVisible: false,
+          statusMessage: '',
+        })
+      } else {
+        void disableFloatingInternalRecognizer()
+      }
     } else if (action === 'openResult') {
-      void updateFloatingOverlayState('idle', '', '').catch(() => {})
-      void bringAppToFront().catch(() => {})
+      if (!nativeHandled) {
+        void updateFloatingOverlayState('idle', '', '').catch(() => {})
+        void bringAppToFront().catch(() => {})
+      }
       setNavActiveId('nav_song_recognizer')
+      if (nativeHandled) {
+        void getLastNativeResult()
+          .then((latest) => {
+            if (latest) applyNativeRecognitionResult(latest)
+          })
+          .catch(() => {})
+      }
     }
   })
 
   subscribeProjectionState(({ active, reason }) => {
-    if (!active) {
+    if (!active && reason !== 'ready') {
       sessionSeq += 1
       clearTimers()
       patchState({
         isListening: false,
         projectionActive: false,
+        serviceActive: false,
+        micOnlyMode: false,
         overlayVisible: false,
         statusMessage: reason === 'projection_revoked' ? '系统已停止内录授权' : '',
       })
-    } else {
-      patchState({ projectionActive: true })
+    } else if (active) {
+      patchState({ projectionActive: true, serviceActive: true })
     }
   })
 }
