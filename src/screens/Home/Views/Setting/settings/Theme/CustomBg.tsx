@@ -8,6 +8,7 @@ import FileSelect, { type FileSelectType } from '@/components/common/FileSelect'
 import { createStyle, toast } from '@/utils/tools';
 import Text from '@/components/common/Text';
 import { privateStorageDirectoryPath, mkdir, copyFile, unlink, existsFile } from '@/utils/fs';
+import { hasNativeGalleryPicker, pickGalleryImage } from '@/utils/nativeModules/utils';
 
 const BG_PIC_DIR = privateStorageDirectoryPath + '/backgrounds';
 
@@ -15,7 +16,31 @@ export default memo(() => {
   const customBgPath = useSettingValue('theme.customBgPicPath');
   const fileSelectRef = useRef<FileSelectType>(null);
 
-  const handleSelectPath = () => {
+  const removeOldBgIfManaged = async () => {
+    if (customBgPath && customBgPath.startsWith('file://' + BG_PIC_DIR)) {
+      const raw = customBgPath.replace(/^file:\/\//, '');
+      if (await existsFile(raw)) {
+        await unlink(raw);
+      }
+    }
+  };
+
+  const handleSelectPath = async () => {
+    if (hasNativeGalleryPicker()) {
+      try {
+        const pickedPath = await pickGalleryImage('theme_bg', 1920);
+        if (!pickedPath) return;
+        await removeOldBgIfManaged().catch(() => {});
+        const normalized = pickedPath.startsWith('file://') ? pickedPath : `file://${pickedPath}`;
+        updateSetting({ 'theme.customBgPicPath': normalized });
+        toast('背景设置成功');
+        return;
+      } catch (error: any) {
+        toast(`设置背景图片失败: ${error?.message || '请重试'}`, 'long');
+        return;
+      }
+    }
+
     fileSelectRef.current?.show(
       {
         title: '选择背景图片',
@@ -27,12 +52,7 @@ export default memo(() => {
 
         try {
           await mkdir(BG_PIC_DIR);
-
-          if (customBgPath && customBgPath.startsWith('file://' + BG_PIC_DIR)) {
-            if (await existsFile(customBgPath.replace('file://', ''))) {
-              await unlink(customBgPath.replace('file://', ''));
-            }
-          }
+          await removeOldBgIfManaged().catch(() => {});
           const extension = path.split('.').pop()?.split('?')[0] || 'jpg';
           const newFileName = `bg_${Date.now()}.${extension}`;
           const newPath = `${BG_PIC_DIR}/${newFileName}`;

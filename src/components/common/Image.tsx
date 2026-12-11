@@ -33,6 +33,24 @@ const EmptyPic = memo(({ style, nativeID }: { style: ImageProps['style'], native
   )
 })
 
+const isLocalImageUri = (uri?: string | null): boolean => {
+  if (!uri) return false
+  return uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('data:')
+}
+
+const mapResizeMode = (mode: FastImageProps['resizeMode']) => {
+  switch (mode) {
+    case FastImage.resizeMode.contain:
+      return 'contain' as const
+    case FastImage.resizeMode.stretch:
+      return 'stretch' as const
+    case FastImage.resizeMode.center:
+      return 'center' as const
+    default:
+      return 'cover' as const
+  }
+}
+
 const Image = memo(({ url, cache, resizeMode = FastImage.resizeMode.cover, style, onError, nativeID }: ImageProps) => {
   const [isError, setError] = useState(false)
   const handleError = useCallback(() => {
@@ -42,33 +60,52 @@ const Image = memo(({ url, cache, resizeMode = FastImage.resizeMode.cover, style
   useEffect(() => {
     setError(false)
   }, [url])
-  let uri = typeof url == 'number'
+  const uri = typeof url == 'number'
     ? _Image.resolveAssetSource(url).uri
     : url?.startsWith('/')
       ? 'file://' + url
       : url
   const showDefault = useMemo(() => !uri || isError, [isError, uri])
+  const isLocal = useMemo(() => isLocalImageUri(uri), [uri])
+
+  if (showDefault) {
+    return <EmptyPic style={style} nativeID={nativeID} />
+  }
+
+  // Local file:// / content:// / data: URIs must NOT pass HTTP headers through FastImage/Glide,
+  // because Glide wraps header-bearing URLs as GlideUrl (HTTP-only) and fails on local files.
+  if (isLocal) {
+    return (
+      <_Image
+        style={style as any}
+        source={{ uri: uri! }}
+        onError={handleError}
+        resizeMode={mapResizeMode(resizeMode)}
+        nativeID={nativeID}
+      />
+    )
+  }
+
   return (
-    showDefault ? <EmptyPic style={style} nativeID={nativeID} />
-      : (
-        <FastImage
-          style={style}
-          transition="fade"
-          source={{
-            uri: uri!,
-            headers: defaultHeaders,
-            priority: FastImage.priority.normal,
-            cache: cache === false ? 'web' : 'immutable',
-          }}
-          onError={handleError}
-          resizeMode={resizeMode}
-          nativeID={nativeID}
-        />
-      )
+    <FastImage
+      style={style}
+      transition="fade"
+      source={{
+        uri: uri!,
+        headers: defaultHeaders,
+        priority: FastImage.priority.normal,
+        cache: cache === false ? 'web' : 'immutable',
+      }}
+      onError={handleError}
+      resizeMode={resizeMode}
+      nativeID={nativeID}
+    />
   )
 }, (prevProps, nextProps) => {
   return prevProps.url == nextProps.url &&
     prevProps.style == nextProps.style &&
+    prevProps.resizeMode == nextProps.resizeMode &&
+    prevProps.onError == nextProps.onError &&
     prevProps.nativeID == nextProps.nativeID
 })
 

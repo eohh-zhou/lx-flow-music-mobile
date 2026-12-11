@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react'
 import {
   ActivityIndicator,
+  Image as RNImage,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -41,6 +42,8 @@ export default memo(({ visible, profile, fallbackAvatar, onClose }: Props) => {
   const [statusText, setStatusText] = useState(profile.statusText)
   const [picking, setPicking] = useState<'avatar' | 'bg' | null>(null)
   const [saving, setSaving] = useState(false)
+  const [avatarPreviewFailed, setAvatarPreviewFailed] = useState(false)
+  const [bgPreviewFailed, setBgPreviewFailed] = useState(false)
 
   useEffect(() => {
     if (visible) {
@@ -48,6 +51,14 @@ export default memo(({ visible, profile, fallbackAvatar, onClose }: Props) => {
       setStatusText(profile.statusText)
     }
   }, [visible, profile.nickname, profile.statusText])
+
+  useEffect(() => {
+    setAvatarPreviewFailed(false)
+  }, [profile.avatarPath])
+
+  useEffect(() => {
+    setBgPreviewFailed(false)
+  }, [profile.bgPath])
 
   const handlePickImage = async (kind: 'avatar' | 'bg') => {
     if (picking) return
@@ -83,7 +94,16 @@ export default memo(({ visible, profile, fallbackAvatar, onClose }: Props) => {
     }
   }
 
-  const previewAvatar = profile.avatarPath || fallbackAvatar
+  const toLocalUri = (p: string) => {
+    const t = p.trim()
+    if (!t) return ''
+    return t.startsWith('/') ? `file://${t}` : t
+  }
+  const customAvatarUri = toLocalUri(profile.avatarPath)
+  const customBgUri = toLocalUri(profile.bgPath)
+  const previewAvatar = !avatarPreviewFailed && customAvatarUri ? customAvatarUri : fallbackAvatar
+  const activePreset =
+    PROFILE_BG_PRESETS.find((p) => p.id === profile.bgPreset) ?? PROFILE_BG_PRESETS[0]
 
   return (
     <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
@@ -123,7 +143,20 @@ export default memo(({ visible, profile, fallbackAvatar, onClose }: Props) => {
               >
                 <View style={modalStyles.avatarPreviewWrap}>
                   {previewAvatar ? (
-                    <Image url={previewAvatar} style={modalStyles.avatarPreview} />
+                    previewAvatar.startsWith('file://') || previewAvatar.startsWith('content://') ? (
+                      <RNImage
+                        source={{ uri: previewAvatar }}
+                        style={modalStyles.avatarPreview}
+                        resizeMode="cover"
+                        onError={() => setAvatarPreviewFailed(true)}
+                      />
+                    ) : (
+                      <Image
+                        url={previewAvatar}
+                        style={modalStyles.avatarPreview}
+                        onError={() => setAvatarPreviewFailed(true)}
+                      />
+                    )
                   ) : (
                     <View style={[modalStyles.avatarFallback, { backgroundColor: c.accentSoft }]}>
                       <FlowIcon name="svg:artist" size={24} color={c.accent} />
@@ -163,11 +196,22 @@ export default memo(({ visible, profile, fallbackAvatar, onClose }: Props) => {
                 }}
                 style={[modalStyles.mediaCard, { backgroundColor: c.card, borderColor: c.line }]}
               >
-                <View style={[modalStyles.bgPreviewWrap, { backgroundColor: '#2B3048' }]}>
-                  {profile.bgPath ? (
-                    <Image url={profile.bgPath} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                <View style={[modalStyles.bgPreviewWrap, { backgroundColor: activePreset.swatch[0] }]}>
+                  <View
+                    style={[
+                      modalStyles.bgPreviewLower,
+                      { backgroundColor: activePreset.swatch[1] },
+                    ]}
+                  />
+                  {customBgUri && !bgPreviewFailed ? (
+                    <RNImage
+                      source={{ uri: customBgUri }}
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="cover"
+                      onError={() => setBgPreviewFailed(true)}
+                    />
                   ) : (
-                    <FlowIcon name="album" size={24} color="rgba(255,255,255,0.85)" />
+                    <FlowIcon name="album" size={22} color="rgba(255,255,255,0.88)" />
                   )}
                   {picking === 'bg' ? (
                     <View style={modalStyles.loadingMask}>
@@ -399,6 +443,14 @@ const modalStyles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 2,
   },
+  bgPreviewLower: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '52%',
+    opacity: 0.85,
+  },
   loadingMask: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.45)',
@@ -448,7 +500,8 @@ const modalStyles = StyleSheet.create({
   },
   footer: {
     paddingHorizontal: 20,
-    paddingVertical: 14,
+    paddingTop: 14,
+    paddingBottom: 22,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   saveBtn: {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BackHandler, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { BackHandler, Image as RNImage, ScrollView, StatusBar as RNStatusBar, StyleSheet, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import FlowIcon from '@/components/common/FlowIcon'
@@ -49,6 +49,7 @@ export default () => {
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true)
   const [editVisible, setEditVisible] = useState(false)
   const [searchVisible, setSearchVisible] = useState(false)
+  const [avatarFailed, setAvatarFailed] = useState(false)
   const [statsTick, setStatsTick] = useState(0)
   const [selectedPlaylist, setSelectedPlaylist] = useState<ListInfoItem | null>(null)
   const selectedRef = useRef<ListInfoItem | null>(null)
@@ -88,7 +89,23 @@ export default () => {
     return ''
   }, [orderedLocalLists, covers])
 
-  const displayAvatar = profile.avatarPath || fallbackAvatar
+  const customAvatarUri = useMemo(() => {
+    const p = profile.avatarPath.trim()
+    if (!p) return ''
+    return p.startsWith('/') ? `file://${p}` : p
+  }, [profile.avatarPath])
+
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [customAvatarUri])
+
+  useEffect(() => {
+    if (!searchVisible && commonState.navActiveId === 'nav_mine') {
+      RNStatusBar.setBarStyle('light-content', true)
+    }
+  }, [searchVisible])
+
+  const displayAvatar = (!avatarFailed && customAvatarUri) ? customAvatarUri : fallbackAvatar
   const sheetBg = c.dark ? c.surface : '#FFFFFF'
   const platformBadge =
     txOn && wyOn ? 'QQ · 网易云' : txOn ? 'QQ 音乐' : wyOn ? '网易云' : 'LX Flow'
@@ -196,7 +213,20 @@ export default () => {
               style={mineStyles.avatarOuter}
             >
               {displayAvatar ? (
-                <Image url={displayAvatar} style={mineStyles.avatarImg} />
+                displayAvatar.startsWith('file://') || displayAvatar.startsWith('content://') ? (
+                  <RNImage
+                    source={{ uri: displayAvatar }}
+                    style={mineStyles.avatarImg}
+                    resizeMode="cover"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  <Image
+                    url={displayAvatar}
+                    style={mineStyles.avatarImg}
+                    onError={() => setAvatarFailed(true)}
+                  />
+                )
               ) : (
                 <View style={mineStyles.avatarPlaceholder}>
                   <FlowIcon name="album" size={32} color="rgba(255,255,255,0.88)" />
@@ -642,7 +672,7 @@ export default () => {
 const mineStyles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 100,
+    paddingBottom: 28,
   },
   heroWrap: {
     width: '100%',

@@ -26,3 +26,4 @@
 }
 
 -keep class com.lxnetease.music.mobile.recognizer.** { *; }
+-keep class com.lxnetease.music.mobile.utils.** { *; }

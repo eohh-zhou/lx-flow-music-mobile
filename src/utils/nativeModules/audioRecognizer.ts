@@ -100,6 +100,25 @@ export const openOverlayPermissionSettings = async (): Promise<boolean> => {
   return nativeModule.openOverlayPermissionSettings()
 }
 
+export const requestPostNotificationPermissionIfNeeded = async (): Promise<void> => {
+  if (Platform.OS !== 'android') return
+  if (typeof Platform.Version !== 'number' || Platform.Version < 33) return
+  try {
+    const perm = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+    if (!perm) return
+    const already = await PermissionsAndroid.check(perm)
+    if (already) return
+    await PermissionsAndroid.request(perm, {
+      title: '通知权限说明',
+      message: '允许通知可在通知栏快捷关闭悬浮内录识曲服务（拒绝也不影响识曲使用）。',
+      buttonPositive: '允许',
+      buttonNegative: '暂不',
+    })
+  } catch {
+    // Non-fatal: foreground service can still run even if user declines notification visibility
+  }
+}
+
 export const requestInternalCapturePermission = async (): Promise<{
   granted: boolean
   active: boolean
@@ -111,6 +130,7 @@ export const requestInternalCapturePermission = async (): Promise<{
   if (!granted) {
     throw new Error('未获得录音权限，请在系统设置中开启录音权限后重试')
   }
+  await requestPostNotificationPermissionIfNeeded()
   return nativeModule.requestInternalCapturePermission()
 }
 

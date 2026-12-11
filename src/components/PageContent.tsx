@@ -59,7 +59,13 @@ export default ({ children }: Props) => {
             width: windowSize.width,
             backgroundColor: theme['c-content-background'],
           }}
-          source={pic ? { uri: pic, headers: defaultHeaders } : theme['bg-image']}
+          source={
+            pic
+              ? pic.startsWith('http://') || pic.startsWith('https://')
+                ? { uri: pic, headers: defaultHeaders }
+                : { uri: pic.startsWith('/') ? `file://${pic}` : pic }
+              : theme['bg-image']
+          }
           resizeMode="cover"
           blurRadius={pic ? BLUR_RADIUS : undefined}
         >

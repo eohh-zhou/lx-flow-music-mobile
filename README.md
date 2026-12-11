@@ -5,25 +5,26 @@
   <a href="https://github.com/eohh-zhou/lx-flow-music-mobile/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/eohh-zhou/lx-flow-music-mobile/release.yml" alt="Build status"></a>
 </p>
 
-<p align="center">基于 LX Music → LX-N Music → LX-X Music 公开源码继续开发的 Android 音乐客户端，当前最新版本为 <strong>v1.0.0</strong>。与 <a href="https://github.com/eohh-zhou/lx-flow-music-desktop">LX Flow Music 桌面版</a> 配套使用，支持双引擎与手机内录悬浮球听歌识曲、沉浸式个人主页装扮、QQ / 网易云在线歌单、WebDAV（坚果云）与 Google Drive 云端同步以及应用内自动更新。</p>
+<p align="center">基于 LX Music → LX-N Music → LX-X Music 公开源码继续开发的 Android 音乐客户端，当前最新版本为 <strong>v1.0.1</strong>。与 <a href="https://github.com/eohh-zhou/lx-flow-music-desktop">LX Flow Music 桌面版</a> 配套使用，支持双引擎与手机内录悬浮球听歌识曲、沉浸式个人主页装扮、QQ / 网易云在线歌单、WebDAV（坚果云）与 Google Drive 云端同步以及应用内自动更新。</p>
 
-## v1.0.0 更新亮点
+## v1.0.1 更新亮点
 
-- **手机内录识曲与全局悬浮识曲球（Android 10+）**：支持直接识别手机内部声音并在刷短视频时通过桌面悬浮球一键识曲，内录与麦克风双模式均内置免费免 Key 的网易云 AFP + Shazam 双引擎并发识别。
+- **原生系统相册直达 & 本地头像/背景修复**：换头像、换主页背景与自定义主题壁纸默认直接调起系统相册，自动校正 EXIF 旋转与安全缩放，彻底修复本地图片加载失败与占位图异常，并支持从 `v1.0.0` 升级自动修复路径。
+- **全宽贴底导航栏与悬浮播放条体验优化**：采用全宽贴底一体式底部导航栏，消除双胶囊错位与歌单文字挤压；播放条在暂停或无歌词时自动显示歌手名。
+- **手机内录识曲与全球双引擎（v1.0.0+）**：支持直接识别手机内部声音并在刷短视频时通过桌面悬浮球一键识曲，内录与麦克风双模式均内置免费免 Key 的网易云 AFP + Shazam 双引擎并发识别。
 - **黄金三栏导航与全屏沉浸式「我的」主页**：底部精简为「发现 / 乐库 / 我的」，重塑乐库页视觉；全新沉浸式「我的」页支持从相册自定义头像与主页背景、5 套内置氛围背景以及歌单内多关键词实时搜索。
-- **QQ 音乐风格歌曲拖拽排序**：歌单内支持拖拽手柄上下调序、边缘自动滚屏与一键置顶。
-- **`flac24bit` 音质补全与防串歌兜底**：补齐手机端 `flac24bit` 音质支持，自动拦截第三方音源的酷我跨平台串歌返回，并修复换源空歌手名误匹配问题。
+- **QQ 音乐风格歌曲拖拽排序 & 酷我防串歌兜底**：歌单内支持拖拽手柄上下调序与一键置顶；补齐 `flac24bit` 音质支持并自动拦截酷我跨平台串歌返回。
 
 ## 下载与安装
 
-请从 [GitHub Releases](https://github.com/eohh-zhou/lx-flow-music-mobile/releases) 下载对应架构的安装包（当前版本：[v1.0.0](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v1.0.0)）：
+请从 [GitHub Releases](https://github.com/eohh-zhou/lx-flow-music-mobile/releases) 下载对应架构的安装包（当前版本：[v1.0.1](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v1.0.1)）：
 
 | 安装包文件名 | 适用设备 |
 | --- | --- |
-| `lx-flow-music-mobile-v1.0.0-arm64-v8a.apk` | **推荐**。绝大多数现代 64 位安卓手机与平板。 |
-| `lx-flow-music-mobile-v1.0.0-armeabi-v7a.apk` | 较老的 32 位 ARM 安卓设备。 |
-| `lx-flow-music-mobile-v1.0.0-x86_64.apk` / `x86.apk` | 安卓模拟器或 x86 架构平板。 |
-| `lx-flow-music-mobile-v1.0.0-universal.apk` | 包含全部架构的通用包，不确定架构时选此包。 |
+| `lx-flow-music-mobile-v1.0.1-arm64-v8a.apk` | **推荐**。绝大多数现代 64 位安卓手机与平板。 |
+| `lx-flow-music-mobile-v1.0.1-armeabi-v7a.apk` | 较老的 32 位 ARM 安卓设备。 |
+| `lx-flow-music-mobile-v1.0.1-x86_64.apk` / `x86.apk` | 安卓模拟器或 x86 架构平板。 |
+| `lx-flow-music-mobile-v1.0.1-universal.apk` | 包含全部架构的通用包，不确定架构时选此包。 |
 
 > **升级提醒**：已安装 `v0.5.0` 及以上正式签名版的用户可直接在「设置 → 软件更新」内一键下载覆盖升级，保留全部本地数据。如果此前安装过 `v0.4.0` 及以下测试签名版，请先通过 WebDAV 或本地备份保存歌单后卸载重装。
 

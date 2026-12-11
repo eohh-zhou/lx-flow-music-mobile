@@ -48,20 +48,21 @@ export default memo(({ isHome = false }: { componentId?: string; isHome?: boolea
     if (!music.id) { setNavActiveId('nav_search'); return }
     navigations.pushPlayDetailScreen(commonState.componentIds[commonState.componentIds.length - 1].id)
   }
+  const barBg = c.dark ? c.surface : '#FFFFFF'
   return <>
-    {!keyboardShown && <View {...pan.panHandlers} style={[styles.bar, { marginHorizontal: classic ? 0 : Math.max(0, Math.min(48, left)), marginBottom: classic ? 0 : Math.max(0, Math.min(48, bottom)), borderRadius: classic ? 0 : radius, borderColor: c.glassLine, elevation: 2, shadowColor: '#000000', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } }]}>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.surface, opacity: classic ? 1 : opacity / 100 }]} />
+    {!keyboardShown && <View {...pan.panHandlers} style={[styles.bar, { marginHorizontal: classic ? 0 : Math.max(0, Math.min(48, left)), marginBottom: classic ? 0 : Math.max(0, Math.min(48, bottom)), borderRadius: classic ? 0 : radius, borderColor: c.line, elevation: classic ? 0 : 2, shadowColor: '#1F1B2E', shadowOpacity: classic ? 0 : 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 2 } }]}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: barBg, opacity: classic ? 1 : opacity / 100 }]} />
       <MiniProgressBar />
       <TouchableOpacity accessibilityRole="button" accessibilityLabel={music.id ? `打开播放器：${music.name}` : '搜索并播放音乐'} onPress={open} style={styles.track}>
         <View pointerEvents="none"><Pic isHome={isHome} /></View>
-        <View style={{ flex: 1, gap: 3 }}>
+        <View style={{ flex: 1, gap: 2, justifyContent: 'center' }}>
           <Text size={13.5} color={c.text} style={{ fontWeight: '600' }} numberOfLines={1}>{music.id ? music.name : '还没有播放音乐'}</Text>
-          {music.id ? <View style={{ height: 17 }}><PlayInfo isHome={isHome} /></View> : <Text size={11} color={c.muted}>搜索或从为你推荐开始播放</Text>}
+          {music.id ? <View style={{ height: 17, justifyContent: 'center' }}><PlayInfo isHome={isHome} /></View> : <Text size={11} color={c.muted}>搜索或从为你推荐开始播放</Text>}
         </View>
       </TouchableOpacity>
       <ControlBtn />
       <TouchableOpacity accessibilityRole="button" accessibilityLabel="播放队列" onPress={() => playlist.current?.show()} style={styles.button}>
-        <FlowIcon name="svg:queue" size={21} color={c.text} />
+        <FlowIcon name="svg:queue" size={20} color={c.text} />
       </TouchableOpacity>
     </View>}
     <PlayerPlaylist ref={playlist} />

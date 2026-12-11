@@ -6,9 +6,11 @@ import {
   mkdir,
   moveFile,
   privateStorageDirectoryPath,
+  readDir,
   selectFile,
   unlink,
 } from '@/utils/fs'
+import { hasNativeGalleryPicker, pickGalleryImage } from '@/utils/nativeModules/utils'
 
 export type ProfileBgPreset = 'moon' | 'night' | 'sunset' | 'rose' | 'blue'
 
@@ -82,11 +84,67 @@ const emit = () => {
 
 export const getUserProfile = (): UserProfile => ({ ...currentProfile })
 
+const getProfileDir = () => `${privateStorageDirectoryPath}/flow_profile`
+
+const stripFileScheme = (p: string) => p.replace(/^file:\/\//, '')
+
+const repairBrokenProfilePath = async (
+  kind: 'avatar' | 'bg',
+  savedPath: string
+): Promise<string> => {
+  if (!savedPath) return ''
+  const raw = stripFileScheme(savedPath)
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return savedPath
+  try {
+    if (await existsFile(raw)) return raw
+  } catch {
+    // Continue to recovery scan
+  }
+
+  // Self-heal from v1.0.0 where FileSystem.mv renamed the file to <kind>_<ts>.ext
+  // while storing the old pre-rename path.
+  try {
+    const profileDir = getProfileDir()
+    if (await existsFile(profileDir)) {
+      const entries = (await readDir(profileDir)) as Array<{
+        name?: string
+        path?: string
+        isDirectory?: boolean
+        lastModified?: number
+      }>
+      const prefix = `${kind}_`
+      const matched = (entries || [])
+        .filter((item) => item && !item.isDirectory && typeof item.name === 'string' && item.name.startsWith(prefix))
+        .sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0))
+      if (matched.length > 0 && matched[0].path) {
+        const candidate = stripFileScheme(matched[0].path)
+        if (await existsFile(candidate)) return candidate
+      }
+    }
+  } catch {
+    // Fall back to empty path so default preset renders cleanly
+  }
+  return ''
+}
+
 export const initUserProfile = async (): Promise<UserProfile> => {
   if (initialized) return getUserProfile()
   try {
     const saved = await getData<Partial<UserProfile>>(PROFILE_STORAGE_KEY)
-    currentProfile = normalizeUserProfile(saved)
+    const normalized = normalizeUserProfile(saved)
+    const [repairedAvatar, repairedBg] = await Promise.all([
+      repairBrokenProfilePath('avatar', normalized.avatarPath),
+      repairBrokenProfilePath('bg', normalized.bgPath),
+    ])
+    const changed = repairedAvatar !== normalized.avatarPath || repairedBg !== normalized.bgPath
+    currentProfile = {
+      ...normalized,
+      avatarPath: repairedAvatar,
+      bgPath: repairedBg,
+    }
+    if (changed) {
+      await saveData(PROFILE_STORAGE_KEY, currentProfile).catch(() => {})
+    }
   } catch {
     currentProfile = { ...DEFAULT_USER_PROFILE }
   }
@@ -108,13 +166,13 @@ export const updateUserProfile = async (patch: Partial<UserProfile>): Promise<Us
   return getUserProfile()
 }
 
-const getProfileDir = () => `${privateStorageDirectoryPath}/flow_profile`
-
 const safeUnlinkOld = async (oldPath: string, newPath: string) => {
-  if (!oldPath || oldPath === newPath) return
+  const cleanOld = stripFileScheme(oldPath)
+  const cleanNew = stripFileScheme(newPath)
+  if (!cleanOld || cleanOld === cleanNew) return
   try {
-    if (oldPath.includes('/flow_profile/') && (await existsFile(oldPath))) {
-      await unlink(oldPath)
+    if (cleanOld.includes('/flow_profile/') && (await existsFile(cleanOld))) {
+      await unlink(cleanOld)
     }
   } catch {
     // Ignore cleanup failure for previous profile image
@@ -122,36 +180,50 @@ const safeUnlinkOld = async (oldPath: string, newPath: string) => {
 }
 
 /**
- * Open system image picker, copy selected photo into app private storage with a unique filename,
- * update local user profile, and clean up the previously replaced image.
+ * Open the system Gallery directly (via native pickGalleryImage when available) to select a photo,
+ * save it into app private storage with a unique filename, update local profile, and clean up the
+ * previously replaced image.
  */
 export const pickAndSaveProfileImage = async (
   kind: 'avatar' | 'bg'
 ): Promise<string | null> => {
-  const profileDir = getProfileDir()
-  if (!(await existsFile(profileDir))) {
-    await mkdir(profileDir)
-  }
-  const picked = await selectFile({
-    mimeTypes: ['image/*'],
-    toPath: profileDir,
-  })
-  if (!picked || !picked.data) return null
+  let finalPath: string | null = null
 
-  const copiedPath = picked.data
-  const targetName = buildProfileImageFilename(kind, picked.name || copiedPath)
-  const targetPath = `${profileDir}/${targetName}`
+  if (hasNativeGalleryPicker()) {
+    const maxDim = kind === 'avatar' ? 512 : 1600
+    const picked = await pickGalleryImage(kind, maxDim)
+    if (!picked) return null
+    finalPath = stripFileScheme(picked)
+  } else {
+    const profileDir = getProfileDir()
+    if (!(await existsFile(profileDir))) {
+      await mkdir(profileDir)
+    }
+    const picked = await selectFile({
+      mimeTypes: ['image/*'],
+      toPath: profileDir,
+    })
+    if (!picked || !picked.data) return null
 
-  let finalPath = copiedPath
-  if (copiedPath !== targetPath) {
-    try {
-      const moved = await moveFile(copiedPath, targetPath)
-      if (moved) finalPath = targetPath
-    } catch {
-      finalPath = copiedPath
+    const copiedPath = stripFileScheme(picked.data)
+    const targetName = buildProfileImageFilename(kind, picked.name || copiedPath)
+    const targetPath = `${profileDir}/${targetName}`
+
+    finalPath = copiedPath
+    if (copiedPath !== targetPath) {
+      try {
+        await moveFile(copiedPath, targetPath)
+        // FileSystem.mv resolves to void/undefined on Android; always verify target existence on disk.
+        if (await existsFile(targetPath)) {
+          finalPath = targetPath
+        }
+      } catch {
+        finalPath = (await existsFile(targetPath)) ? targetPath : copiedPath
+      }
     }
   }
 
+  if (!finalPath) return null
   const prevPath = kind === 'avatar' ? currentProfile.avatarPath : currentProfile.bgPath
   await updateUserProfile(kind === 'avatar' ? { avatarPath: finalPath } : { bgPath: finalPath })
   await safeUnlinkOld(prevPath, finalPath)

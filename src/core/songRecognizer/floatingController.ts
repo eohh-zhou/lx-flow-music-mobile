@@ -69,6 +69,7 @@ let timers: Array<ReturnType<typeof setTimeout>> = []
 let autoDismissTimer: ReturnType<typeof setTimeout> | null = null
 let activePeak = 0
 let lastLevelUpdateMs = 0
+let inStageMatching = false
 
 const emit = () => {
   const snap: FloatingRecognizerSnapshot = {
@@ -121,6 +122,7 @@ export const refreshFloatingCapabilities = async (): Promise<FloatingRecognizerS
 
 export const stopFloatingListening = async (collapseToOrb = true) => {
   sessionSeq += 1
+  inStageMatching = false
   clearTimers()
   if (state.isListening) {
     patchState({ isListening: false })
@@ -142,6 +144,7 @@ export const startFloatingRecognition = async () => {
   const seq = ++sessionSeq
   activePeak = 0
   lastLevelUpdateMs = 0
+  inStageMatching = false
   patchState({ isListening: true, statusMessage: '正在内录识曲…' })
   await updateFloatingOverlayState('listening', '正在内录识曲…', '监听手机内部播放音频中').catch(() => {})
 
@@ -171,6 +174,7 @@ export const startFloatingRecognition = async () => {
   const runStage = async (idx: number) => {
     if (sessionSeq !== seq || !state.isListening) return
     const isFinal = idx === RECOGNITION_STAGE_MS.length - 1
+    inStageMatching = true
     await updateFloatingOverlayState(
       'listening',
       isFinal ? '深度匹配曲库中…' : `正在识别 (${idx + 1}/${RECOGNITION_STAGE_MS.length})…`,
@@ -226,6 +230,8 @@ export const startFloatingRecognition = async () => {
           await updateFloatingOverlayState('message', reason.title, reason.subtitle).catch(() => {})
         }
         schedulePillCollapse(seq, 5000)
+      } else {
+        inStageMatching = false
       }
     } catch (err: any) {
       if (sessionSeq !== seq || !state.isListening) return
@@ -233,6 +239,8 @@ export const startFloatingRecognition = async () => {
         await stopFloatingListening(false)
         await updateFloatingOverlayState('message', '识别中断', err?.message || '点此重试').catch(() => {})
         schedulePillCollapse(seq, 4500)
+      } else {
+        inStageMatching = false
       }
     }
   }
@@ -302,6 +310,7 @@ export const initFloatingRecognizerController = () => {
     if (!state.isListening || ev.source !== 'internal') return
     const peak = Math.max(0, Math.min(1, Number(ev.peak) || 0))
     if (peak > activePeak) activePeak = peak
+    if (inStageMatching) return
 
     const now = Date.now()
     if (now - lastLevelUpdateMs >= 800) {

@@ -1,29 +1,22 @@
 import { useLrcPlay } from '@/plugins/lyric'
-import { useIsPlay, useStatusText } from '@/store/player/hook'
-// import { createStyle } from '@/utils/tools'
+import { useIsPlay, usePlayerMusicInfo, useStatusText } from '@/store/player/hook'
+import { useFlowColors } from '@/theme/flow'
 import Text from '@/components/common/Text'
 
 export default ({ autoUpdate }: { autoUpdate: boolean }) => {
   const { text } = useLrcPlay(autoUpdate)
   const statusText = useStatusText()
   const isPlay = useIsPlay()
-  // console.log('render status')
+  const musicInfo = usePlayerMusicInfo()
+  const c = useFlowColors()
 
-  const status = isPlay ? text : statusText
+  const liveText = (isPlay ? text : statusText)?.trim()
+  const fallbackSinger = musicInfo.singer?.trim() || ''
+  const display = liveText || fallbackSinger
 
   return (
-    <Text numberOfLines={1} size={12}>
-      {status}
+    <Text numberOfLines={1} size={11.5} color={c.muted}>
+      {display}
     </Text>
   )
 }
-
-// const styles = createStyle({
-//   text: {
-//     // fontSize: 10,
-//     // lineHeight: 18,
-//     // height: 18,
-//     // height: '100%',
-//     // backgroundColor: 'rgba(0,0,0,0.2)',
-//   },
-// })

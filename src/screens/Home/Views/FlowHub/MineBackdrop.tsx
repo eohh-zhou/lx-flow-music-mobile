@@ -1,7 +1,6 @@
-import { memo, useId } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { memo, useEffect, useId, useState } from 'react'
+import { Image as RNImage, StyleSheet, View } from 'react-native'
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg'
-import Image from '@/components/common/Image'
 import FlowArtwork from '@/components/common/FlowArtwork'
 import { type ProfileBgPreset } from '@/core/userProfile'
 
@@ -64,10 +63,10 @@ const ScrimOverlay = memo(() => {
     <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
       <Defs>
         <LinearGradient id={scrimId} x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#0E101C" stopOpacity="0.38" />
-          <Stop offset="0.38" stopColor="#0E101C" stopOpacity="0.18" />
-          <Stop offset="0.75" stopColor="#0E101C" stopOpacity="0.56" />
-          <Stop offset="1" stopColor="#0E101C" stopOpacity="0.82" />
+          <Stop offset="0" stopColor="#0E101C" stopOpacity="0.34" />
+          <Stop offset="0.38" stopColor="#0E101C" stopOpacity="0.16" />
+          <Stop offset="0.75" stopColor="#0E101C" stopOpacity="0.54" />
+          <Stop offset="1" stopColor="#0E101C" stopOpacity="0.8" />
         </LinearGradient>
       </Defs>
       <Rect width="100" height="100" fill={`url(#${scrimId})`} />
@@ -75,16 +74,33 @@ const ScrimOverlay = memo(() => {
   )
 })
 
+const toImageUri = (path: string): string => {
+  const trimmed = path.trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('/')) return `file://${trimmed}`
+  return trimmed
+}
+
 export default memo(({ bgPath, bgPreset }: { bgPath: string; bgPreset: ProfileBgPreset }) => {
+  const [failed, setFailed] = useState(false)
+  const imageUri = toImageUri(bgPath)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [imageUri])
+
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      {bgPath ? (
-        <Image url={bgPath} style={StyleSheet.absoluteFill} resizeMode="cover" />
-      ) : bgPreset === 'moon' ? (
-        <MoonMountainBackdrop />
-      ) : (
-        <FlowArtwork variant={bgPreset} />
-      )}
+      {/* Always render preset backdrop underneath so a missing or loading image never shows an ugly placeholder icon */}
+      {bgPreset === 'moon' ? <MoonMountainBackdrop /> : <FlowArtwork variant={bgPreset} />}
+      {imageUri && !failed ? (
+        <RNImage
+          source={{ uri: imageUri }}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+          onError={() => setFailed(true)}
+        />
+      ) : null}
       <ScrimOverlay />
     </View>
   )

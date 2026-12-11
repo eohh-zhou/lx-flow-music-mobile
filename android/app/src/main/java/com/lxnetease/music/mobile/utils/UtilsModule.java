@@ -4,17 +4,23 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.graphics.Rect;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.app.UiModeManager;
 import android.media.AudioManager;
 import android.os.Build;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewTreeObserver;
@@ -27,7 +33,9 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.os.LocaleListCompat;
 
+import com.facebook.react.bridge.ActivityEventListener;
 import com.facebook.react.bridge.Arguments;
+import com.facebook.react.bridge.BaseActivityEventListener;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
@@ -39,6 +47,8 @@ import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeArray;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,17 +56,57 @@ import java.util.Locale;
 import java.util.Objects;
 
 public class UtilsModule extends ReactContextBaseJavaModule {
+  private static final int REQUEST_PICK_GALLERY_IMAGE = 49108;
+
   private final ReactApplicationContext reactContext;
+  private final Object imagePickLock = new Object();
 
   private int listenerCount = 0;
+  private Promise pendingImagePickPromise = null;
+  private String pendingImagePickKind = "avatar";
+  private int pendingImageMaxDim = 1280;
 
   UtilsEvent utilsEvent;
+
+  private final ActivityEventListener galleryPickerListener = new BaseActivityEventListener() {
+    @Override
+    public void onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
+      if (requestCode != REQUEST_PICK_GALLERY_IMAGE) return;
+      final Promise promise;
+      final String kind;
+      final int maxDim;
+      synchronized (imagePickLock) {
+        promise = pendingImagePickPromise;
+        kind = pendingImagePickKind;
+        maxDim = pendingImageMaxDim;
+        pendingImagePickPromise = null;
+      }
+      if (promise == null) return;
+
+      if (resultCode == Activity.RESULT_CANCELED || data == null || data.getData() == null) {
+        promise.resolve(null);
+        return;
+      }
+
+      final Uri selectedUri = data.getData();
+      new Thread(() -> {
+        try {
+          String savedPath = decodeAndSavePickedImage(selectedUri, kind, maxDim);
+          promise.resolve(savedPath);
+        } catch (Exception err) {
+          Log.e("Utils", "pickGalleryImage failed", err);
+          promise.reject("IMAGE_PICK_SAVE_ERROR", "保存所选图片失败：" + err.getMessage(), err);
+        }
+      }, "LXGalleryImageSaver").start();
+    }
+  };
 
   UtilsModule(ReactApplicationContext reactContext) {
     super(reactContext);
     this.reactContext = reactContext;
     utilsEvent = new UtilsEvent(reactContext);
     registerScreenBroadcastReceiver();
+    reactContext.addActivityEventListener(galleryPickerListener);
   }
 
   @Override
@@ -500,6 +550,214 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       promise.resolve(true);
     } catch (Exception e) {
       promise.reject("COOKIE_CLEAR_ERROR", e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Open the system Gallery / Photo Picker directly (instead of a generic document browser),
+   * safely downsample + apply EXIF rotation on a background thread, and save as JPEG inside
+   * app private files storage so React Native <Image> can render it reliably forever.
+   */
+  @ReactMethod
+  public void pickGalleryImage(String kind, int maxDimension, Promise promise) {
+    Activity activity = getCurrentActivity();
+    if (activity == null) {
+      promise.reject("NO_ACTIVITY", "当前界面不可用，请重试");
+      return;
+    }
+
+    String safeKind = ("bg".equals(kind) || "theme_bg".equals(kind)) ? kind : "avatar";
+    int clampedDim = Math.max(256, Math.min(2400, maxDimension > 0 ? maxDimension : 1280));
+
+    synchronized (imagePickLock) {
+      if (pendingImagePickPromise != null) {
+        pendingImagePickPromise.resolve(null);
+      }
+      pendingImagePickPromise = promise;
+      pendingImagePickKind = safeKind;
+      pendingImageMaxDim = clampedDim;
+    }
+
+    try {
+      launchGalleryPicker(activity);
+    } catch (Exception err) {
+      synchronized (imagePickLock) {
+        pendingImagePickPromise = null;
+      }
+      promise.reject("IMAGE_PICK_OPEN_ERROR", "无法打开手机相册：" + err.getMessage(), err);
+    }
+  }
+
+  private void launchGalleryPicker(Activity activity) {
+    // 1. Prefer system Gallery via ACTION_PICK on MediaStore Images (opens native Gallery directly)
+    Intent galleryIntent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+    galleryIntent.setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
+    galleryIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try {
+      activity.startActivityForResult(galleryIntent, REQUEST_PICK_GALLERY_IMAGE);
+      return;
+    } catch (ActivityNotFoundException ignored) {
+      // Fall through to Photo Picker / GET_CONTENT
+    }
+
+    // 2. Fallback to Android 13+ Photo Picker
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      Intent photoPicker = new Intent(MediaStore.ACTION_PICK_IMAGES);
+      photoPicker.setType("image/*");
+      photoPicker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      try {
+        activity.startActivityForResult(photoPicker, REQUEST_PICK_GALLERY_IMAGE);
+        return;
+      } catch (ActivityNotFoundException ignored) {
+        // Fall through
+      }
+    }
+
+    // 3. Final fallback to ACTION_GET_CONTENT filtered to images
+    Intent getContent = new Intent(Intent.ACTION_GET_CONTENT);
+    getContent.setType("image/*");
+    getContent.addCategory(Intent.CATEGORY_OPENABLE);
+    getContent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    activity.startActivityForResult(Intent.createChooser(getContent, "选择相册图片"), REQUEST_PICK_GALLERY_IMAGE);
+  }
+
+  private String decodeAndSavePickedImage(Uri uri, String kind, int maxDimension) throws Exception {
+    BitmapFactory.Options bounds = new BitmapFactory.Options();
+    bounds.inJustDecodeBounds = true;
+    try (InputStream is = reactContext.getContentResolver().openInputStream(uri)) {
+      if (is == null) throw new IllegalStateException("无法读取所选图片内容");
+      BitmapFactory.decodeStream(is, null, bounds);
+    }
+
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      throw new IllegalStateException("所选文件不是有效的图片格式");
+    }
+
+    int sampleSize = 1;
+    int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+    while ((maxSide / sampleSize) > maxDimension * 2) {
+      sampleSize *= 2;
+    }
+
+    BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+    decodeOpts.inSampleSize = sampleSize;
+    decodeOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+    Bitmap bitmap;
+    try (InputStream is = reactContext.getContentResolver().openInputStream(uri)) {
+      if (is == null) throw new IllegalStateException("无法解码所选图片");
+      bitmap = BitmapFactory.decodeStream(is, null, decodeOpts);
+    }
+    if (bitmap == null) {
+      throw new IllegalStateException("图片解码失败，请换一张图片重试");
+    }
+
+    // Apply EXIF rotation / flip if present
+    bitmap = applyExifOrientation(uri, bitmap);
+
+    // Final exact scale down so large gallery images never cause UI lag or OOM
+    int w = bitmap.getWidth();
+    int h = bitmap.getHeight();
+    int longest = Math.max(w, h);
+    if (longest > maxDimension) {
+      float scale = (float) maxDimension / (float) longest;
+      int dstW = Math.max(1, Math.round(w * scale));
+      int dstH = Math.max(1, Math.round(h * scale));
+      Bitmap scaled = Bitmap.createScaledBitmap(bitmap, dstW, dstH, true);
+      if (scaled != bitmap) {
+        bitmap.recycle();
+        bitmap = scaled;
+      }
+    }
+
+    String subDir = "theme_bg".equals(kind) ? "backgrounds" : "flow_profile";
+    File targetDir = new File(reactContext.getFilesDir(), subDir);
+    if (!targetDir.exists() && !targetDir.mkdirs()) {
+      bitmap.recycle();
+      throw new IllegalStateException("无法创建图片保存目录");
+    }
+
+    String filePrefix = "theme_bg".equals(kind) ? "bg" : kind;
+    File outFile = new File(targetDir, filePrefix + "_" + System.currentTimeMillis() + ".jpg");
+    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+      boolean ok = bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+      fos.flush();
+      if (!ok) {
+        throw new IllegalStateException("写入图片失败");
+      }
+    } finally {
+      bitmap.recycle();
+    }
+
+    if (!outFile.exists() || outFile.length() == 0) {
+      throw new IllegalStateException("图片文件保存校验失败");
+    }
+    return outFile.getAbsolutePath();
+  }
+
+  private Bitmap applyExifOrientation(Uri uri, Bitmap source) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return source;
+    try (InputStream is = reactContext.getContentResolver().openInputStream(uri)) {
+      if (is == null) return source;
+      ExifInterface exif = new ExifInterface(is);
+      int orientation = exif.getAttributeInt(
+        ExifInterface.TAG_ORIENTATION,
+        ExifInterface.ORIENTATION_NORMAL
+      );
+      Matrix matrix = new Matrix();
+      switch (orientation) {
+        case ExifInterface.ORIENTATION_ROTATE_90:
+          matrix.postRotate(90);
+          break;
+        case ExifInterface.ORIENTATION_ROTATE_180:
+          matrix.postRotate(180);
+          break;
+        case ExifInterface.ORIENTATION_ROTATE_270:
+          matrix.postRotate(270);
+          break;
+        case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+          matrix.preScale(-1f, 1f);
+          break;
+        case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+          matrix.preScale(1f, -1f);
+          break;
+        case ExifInterface.ORIENTATION_TRANSPOSE:
+          matrix.postRotate(90);
+          matrix.preScale(-1f, 1f);
+          break;
+        case ExifInterface.ORIENTATION_TRANSVERSE:
+          matrix.postRotate(270);
+          matrix.preScale(-1f, 1f);
+          break;
+        default:
+          return source;
+      }
+      Bitmap rotated = Bitmap.createBitmap(
+        source,
+        0,
+        0,
+        source.getWidth(),
+        source.getHeight(),
+        matrix,
+        true
+      );
+      if (rotated != source) {
+        source.recycle();
+      }
+      return rotated;
+    } catch (Exception ignored) {
+      return source;
+    }
+  }
+
+  @Override
+  public void invalidate() {
+    super.invalidate();
+    reactContext.removeActivityEventListener(galleryPickerListener);
+    synchronized (imagePickLock) {
+      if (pendingImagePickPromise != null) {
+        pendingImagePickPromise.resolve(null);
+        pendingImagePickPromise = null;
+      }
     }
   }
 }

@@ -117,3 +117,15 @@ export const clearWebViewCookiesForUrls = async (urls: string[]): Promise<boolea
   if (typeof UtilsModule?.clearWebViewCookiesForUrls !== 'function') return false
   return UtilsModule.clearWebViewCookiesForUrls(urls)
 }
+
+export const hasNativeGalleryPicker = (): boolean =>
+  typeof UtilsModule?.pickGalleryImage === 'function'
+
+export const pickGalleryImage = async (
+  kind: 'avatar' | 'bg' | 'theme_bg',
+  maxDimension = 1280
+): Promise<string | null> => {
+  if (typeof UtilsModule?.pickGalleryImage !== 'function') return null
+  const result = await UtilsModule.pickGalleryImage(kind, maxDimension)
+  return typeof result === 'string' && result.trim() ? result.trim() : null
+}
