@@ -18,6 +18,7 @@ import WebDAV from '../Views/WebDAV'
 import Recommendations from '../Views/Recommendations'
 import ListeningArchive from '../Views/ListeningArchive'
 import Bilibili from '../Views/Bilibili'
+import SongRecognizer from '../Views/SongRecognizer'
 import Local from '../Views/FlowHub/Local'
 import Online from '../Views/FlowHub/Online'
 import Mine from '../Views/FlowHub/Mine'
@@ -40,6 +41,7 @@ const pages: Record<NAV_ID_Type, ComponentType> = {
   nav_onedrive: OneDrive,
   nav_webdav: WebDAV,
   nav_recommendations: Recommendations,
+  nav_song_recognizer: SongRecognizer,
   nav_listening: ListeningArchive,
   nav_bilibili: Bilibili,
 }

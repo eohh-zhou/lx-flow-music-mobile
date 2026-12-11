@@ -208,6 +208,17 @@ const ShareCardIcon = ({ size, color }: { size: number; color: string }) => (
   </Svg>
 )
 
+const MicWaveIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="9" y="3.5" width="6" height="10.5" rx="3" stroke={color} strokeWidth="1.7" />
+    <Path d="M6.2 11.2a5.8 5.8 0 0 0 11.6 0" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+    <Line x1="12" y1="17" x2="12" y2="20.5" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+    <Line x1="9" y1="20.5" x2="15" y2="20.5" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+    <Line x1="3" y1="9.5" x2="3" y2="12.5" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+    <Line x1="21" y1="9.5" x2="21" y2="12.5" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+  </Svg>
+)
+
 export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }: SvgIconProps) => {
   const finalSize = rawSize ?? scaleSizeW(size)
 
@@ -247,6 +258,8 @@ export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }
         return <CheckIcon size={finalSize} color={color} />
       case 'share-card':
         return <ShareCardIcon size={finalSize} color={color} />
+      case 'mic-wave':
+        return <MicWaveIcon size={finalSize} color={color} />
       default:
         return null
     }

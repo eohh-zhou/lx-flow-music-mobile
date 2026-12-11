@@ -1,5 +1,14 @@
 # LX Flow Music 安卓版更新日志
 
+## [0.5.4](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.4) - 2026-12-11
+
+### 全新「听歌识曲」功能（网易云 AFP + Shazam 免费双引擎）
+
+- 新增 Android 原生实时 16kHz PCM 录音模块 `AudioRecognizerModule` 与 `RECORD_AUDIO` 按需动态权限申请，支持脉冲声波雷达、9 柱实时音量律动、开始识曲自动暂停播放及离页自动释放麦克风。
+- 内置纯 TypeScript（零 WASM）网易云 AFP + Shazam 免费双引擎并发识别，支持 3.2s / 6.2s / 9.5s / 13s 四阶段无中断渐进匹配、跨引擎确认合并及单引擎切换。
+- 识别结果支持高清封面、匹配时间戳、歌词片段与多版本候选切换，一键联动全音源播放、插队、收藏到歌单与全网搜索，并本地持久化保存识曲历史。
+- 在发现页顶栏、搜索页输入框右侧与在线页「平台曲库」接入三大快捷入口。
+
 ## [0.5.3](https://github.com/eohh-zhou/lx-flow-music-mobile/releases/tag/v0.5.3) - 2026-12-11
 
 ### 双平台在线账号歌单、折叠展开交互与全歌单首曲专辑封面

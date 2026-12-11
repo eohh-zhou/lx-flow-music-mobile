@@ -20,6 +20,7 @@ const titleOverrides: Record<string, string> = {
   nav_love: '我的歌单',
   nav_play_history: '最近播放',
   nav_recommendations: '为你推荐',
+  nav_song_recognizer: '听歌识曲',
   nav_listening: '听歌档案',
   nav_bilibili: 'B站音乐',
 }
@@ -43,6 +44,9 @@ export default () => {
           {!secondary && !!subtitles[id] && <Text size={11} color={c.muted}>{subtitles[id]}</Text>}
         </View>
       </>}
+      {id === 'nav_home' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="听歌识曲" onPress={() => setNavActiveId('nav_song_recognizer')} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+        <FlowIcon name="svg:mic-wave" size={20} color={c.accent} />
+      </TouchableOpacity>}
       {id === 'nav_home' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="听歌档案" onPress={() => setNavActiveId('nav_listening')} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
         <FlowIcon name="svg:chart" size={20} color={c.accent} />
       </TouchableOpacity>}

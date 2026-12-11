@@ -70,6 +70,13 @@ export default () => {
         <SectionTitle title="平台曲库" />
         <ActionRows
           items={[
+            {
+              title: '听歌识曲',
+              detail: '网易云 + Shazam 双引擎实时识曲',
+              icon: 'svg:mic-wave',
+              badge: '双引擎',
+              onPress: () => setNavActiveId('nav_song_recognizer'),
+            },
             { title: '歌单广场', detail: '按风格、场景与心情选歌', icon: 'album', onPress: () => setNavActiveId('nav_songlist') },
             { title: '排行榜', detail: '热歌、新歌与飙升趋势', icon: 'leaderboard', onPress: () => setNavActiveId('nav_top') },
             { title: '每日推荐', detail: '网易云日推与 QQ 每日精选', icon: 'svg:calendar', onPress: () => setNavActiveId('nav_daily_rec') },

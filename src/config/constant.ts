@@ -121,6 +121,7 @@ export const NAV_MENUS = [
   { id: 'nav_love', icon: 'love' },
   { id: 'nav_daily_rec', icon: 'svg:calendar' },
   { id: 'nav_recommendations', icon: 'svg:sparkles' },
+  { id: 'nav_song_recognizer', icon: 'svg:mic-wave' },
   { id: 'nav_bilibili', icon: 'svg:bilibili' },
   { id: 'nav_listening', icon: 'svg:chart' },
   { id: 'nav_followed_artists', icon: 'svg:artist' },

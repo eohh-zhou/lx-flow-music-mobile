@@ -1,5 +1,7 @@
 import { useRef, forwardRef, useImperativeHandle } from 'react'
-import { View } from 'react-native'
+import { TouchableOpacity, View } from 'react-native'
+import FlowIcon from '@/components/common/FlowIcon'
+import { setNavActiveId } from '@/core/common'
 
 // import music from '@/utils/musicSdk'
 // import InsetShadow from 'react-native-inset-shadow'
@@ -69,6 +71,17 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
           onBlur={onHideTipList}
           onTouchStart={onShowTipList}
         />
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="听歌识曲"
+          onPress={() => {
+            searchInputRef.current?.blur()
+            setNavActiveId('nav_song_recognizer')
+          }}
+          style={styles.recognizerBtn}
+        >
+          <FlowIcon name="svg:mic-wave" size={20} color={c.accent} />
+        </TouchableOpacity>
       </View>
     )
   }
@@ -89,5 +102,12 @@ const styles = createStyle({
   },
   selector: {
     // width: 86,
+  },
+  recognizerBtn: {
+    width: 42,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
 })
