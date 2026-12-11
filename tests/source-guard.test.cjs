@@ -76,15 +76,20 @@ test('mobile QUALITY_RANK includes flac24bit and both desktop/mobile wire source
   assert.match(mobileOnline, /isSuspiciousCrossPlatformAudioUrl/)
   assert.match(mobileOnline, /'flac24bit'/)
 
-  const desktopUtils = fs.readFileSync(path.join(desktopRoot, 'src/renderer/core/music/utils.ts'), 'utf8')
-  assert.match(desktopUtils, /isSuspiciousCrossPlatformAudioUrl/)
-  assert.match(desktopUtils, /pickKuwoRetryQuality/)
-
-  const desktopOnline = fs.readFileSync(path.join(desktopRoot, 'src/renderer/core/music/online.ts'), 'utf8')
-  assert.match(desktopOnline, /isSuspiciousCrossPlatformAudioUrl/)
-
   const mobileSdk = fs.readFileSync(path.join(mobileRoot, 'src/utils/musicSdk/index.js'), 'utf8')
-  const desktopSdk = fs.readFileSync(path.join(desktopRoot, 'src/renderer/utils/musicSdk/index.js'), 'utf8')
   assert.match(mobileSdk, /Boolean\(singer\)/)
-  assert.match(desktopSdk, /Boolean\(singer\)/)
+
+  // Only verify sibling desktop workspace when running inside the monorepo checkout
+  const desktopUtilsPath = path.join(desktopRoot, 'src/renderer/core/music/utils.ts')
+  if (fs.existsSync(desktopUtilsPath)) {
+    const desktopUtils = fs.readFileSync(desktopUtilsPath, 'utf8')
+    assert.match(desktopUtils, /isSuspiciousCrossPlatformAudioUrl/)
+    assert.match(desktopUtils, /pickKuwoRetryQuality/)
+
+    const desktopOnline = fs.readFileSync(path.join(desktopRoot, 'src/renderer/core/music/online.ts'), 'utf8')
+    assert.match(desktopOnline, /isSuspiciousCrossPlatformAudioUrl/)
+
+    const desktopSdk = fs.readFileSync(path.join(desktopRoot, 'src/renderer/utils/musicSdk/index.js'), 'utf8')
+    assert.match(desktopSdk, /Boolean\(singer\)/)
+  }
 })
