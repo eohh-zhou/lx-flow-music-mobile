@@ -134,11 +134,16 @@ export const initSetting = async () => {
   }
 
   // console.log(setting)
-  const migratedFlow = migrateFlowUi(setting)
-  const migratedSetting: Partial<LX.AppSetting> =
-    setting && !setting['playDetail.vinylCoverMigrated']
-      ? { ...migratedFlow, 'playDetail.isCoverSpin': true, 'playDetail.vinylCoverMigrated': true }
-      : migratedFlow
+  let migratedSetting: Partial<LX.AppSetting> = migrateFlowUi(setting)
+  if (setting && !setting['playDetail.vinylCoverMigrated']) {
+    migratedSetting = { ...migratedSetting, 'playDetail.isCoverSpin': true, 'playDetail.vinylCoverMigrated': true }
+  }
+  if (setting && !setting['player.s2tDefaultMigrated']) {
+    migratedSetting = { ...migratedSetting, 'player.isS2t': false, 'player.s2tDefaultMigrated': true }
+  }
+  if (setting && !setting['list.autoSaveDailyRecDefaultMigrated']) {
+    migratedSetting = { ...migratedSetting, 'list.isAutoSaveDailyRec': false, 'list.autoSaveDailyRecDefaultMigrated': true }
+  }
   const updatedSetting = updateSetting(migratedSetting, true)
   void saveData(storageDataPrefix.setting, updatedSetting.setting)
 

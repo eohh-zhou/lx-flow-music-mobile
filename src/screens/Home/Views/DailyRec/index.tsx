@@ -32,37 +32,174 @@ import { setNavActiveId } from '@/core/common'
 import { playOnlineList } from '@/core/list'
 import { addTempPlayList } from '@/core/player/tempPlayList'
 import txSdk from '@/utils/musicSdk/tx'
+import { fetchQQDailyRecommend } from '@/utils/accountPlaylists'
+import { hasQQAuthCookie } from '@/utils/qqLogin'
 import { toNewMusicInfo } from '@/utils'
 
-type PlatformTab = 'wy' | 'tx'
+type PlatformTab = 'tx' | 'wy'
+type QQSubTab = 'daily' | 'tx__4' | 'tx__27' | 'tx__26'
+
+const QQ_SUB_TABS: ReadonlyArray<readonly [QQSubTab, string]> = [
+  ['daily', '每日推荐'],
+  ['tx__4', '流行指数'],
+  ['tx__27', '每日新歌'],
+  ['tx__26', '精选热歌'],
+]
 
 const QQDailyPanel = memo(() => {
   const c = useFlowColors()
   const txCookie = useSettingValue('common.tx_cookie')
-  const isQQLoggedIn = Boolean(txCookie && txCookie.trim().length > 10)
+  const isQQLoggedIn = useMemo(() => hasQQAuthCookie(txCookie || ''), [txCookie])
   const playingMusic = usePlayerMusicInfo()
   const addModalRef = useRef<MusicAddModalType>(null)
   const [loading, setLoading] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
+  const [dailyTitle, setDailyTitle] = useState('今日私享')
   const [tracks, setTracks] = useState<LX.Music.MusicInfoOnline[]>([])
-  const [boardId, setBoardId] = useState<'tx__4' | 'tx__26' | 'tx__27'>('tx__4')
+  const [boardId, setBoardId] = useState<QQSubTab>('daily')
 
-  const loadQQDaily = useCallback(async (id: 'tx__4' | 'tx__26' | 'tx__27') => {
-    setLoading(true)
+  const loadQQDaily = useCallback(async (id: QQSubTab, isRefresh = false) => {
+    setErrorMsg('')
+    if (id === 'daily') {
+      if (!isQQLoggedIn) {
+        setTracks([])
+        setLoading(false)
+        setRefreshing(false)
+        return
+      }
+      if (isRefresh) setRefreshing(true)
+      else setLoading(true)
+      try {
+        const res = await fetchQQDailyRecommend(txCookie || '')
+        const list = (res?.list || []).map((item: any) => toNewMusicInfo(item) as LX.Music.MusicInfoOnline)
+        setDailyTitle(res?.info?.name || '今日私享')
+        setTracks(list)
+      } catch (err: any) {
+        const msg = err?.message || 'QQ 音乐每日推荐加载失败，请稍后重试'
+        setErrorMsg(msg)
+        setTracks([])
+        toast(msg)
+      } finally {
+        setLoading(false)
+        setRefreshing(false)
+      }
+      return
+    }
+
+    if (isRefresh) setRefreshing(true)
+    else setLoading(true)
     try {
       const bangid = id.replace('tx__', '')
       const res = await txSdk.leaderboard.getList(bangid, 1)
       const list = (res?.list || []).slice(0, 30).map((item: any) => toNewMusicInfo(item) as LX.Music.MusicInfoOnline)
       setTracks(list)
     } catch {
-      toast('QQ 音乐每日精选加载失败，请稍后重试')
+      const msg = 'QQ 音乐精选加载失败，请稍后重试'
+      setErrorMsg(msg)
+      toast(msg)
     } finally {
       setLoading(false)
+      setRefreshing(false)
     }
-  }, [])
+  }, [isQQLoggedIn, txCookie])
 
   useEffect(() => {
     void loadQQDaily(boardId)
   }, [boardId, loadQQDaily])
+
+  const subHeader = (
+    <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, gap: 10 }}>
+      <View style={styles.qqSubTabRow}>
+        {QQ_SUB_TABS.map(([id, label]) => {
+          const active = boardId === id
+          return (
+            <TouchableOpacity
+              key={id}
+              onPress={() => setBoardId(id)}
+              style={[
+                styles.subChip,
+                {
+                  backgroundColor: active ? c.accentSoft : c.glass,
+                  borderColor: active ? c.accent : c.glassLine,
+                },
+              ]}
+            >
+              <Text size={11.5} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
+                {label}
+              </Text>
+            </TouchableOpacity>
+          )
+        })}
+      </View>
+
+      {tracks.length > 0 ? (
+        <View style={styles.qqActionRow}>
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <Text size={13} color={c.text} style={{ fontWeight: '700' }} numberOfLines={1}>
+              {boardId === 'daily' ? `${dailyTitle} · ${tracks.length}首` : `精选 ${tracks.length} 首`}
+            </Text>
+            {boardId === 'daily' && isQQLoggedIn ? (
+              <TouchableOpacity onPress={() => global.app_event.showQQLogin()} style={styles.inlineLink}>
+                <Text size={11} color={c.muted}>
+                  切换账号
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <TouchableOpacity
+            onPress={() => {
+              void playOnlineList('dailyrec_tx', tracks, 0)
+            }}
+            style={[styles.playAllBtn, { backgroundColor: c.accent }]}
+          >
+            <Icon name="play" size={11} color={c.onAccent} />
+            <Text size={11} color={c.onAccent} style={{ fontWeight: '700' }}>
+              播放全部
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
+  )
+
+  if (boardId === 'daily' && !isQQLoggedIn) {
+    return (
+      <View style={{ flex: 1 }}>
+        {subHeader}
+        <View style={styles.unauthWrap}>
+          <View style={[styles.unauthCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+            <View style={[styles.unauthIcon, { backgroundColor: c.accentSoft }]}>
+              <SvgIcon name="sparkles" size={28} color={c.accent} />
+            </View>
+            <Text size={17} color={c.text} style={{ fontWeight: '700' }}>
+              登录 QQ 音乐获取每日推荐
+            </Text>
+            <Text size={12} color={c.muted} style={{ textAlign: 'center', lineHeight: 19 }}>
+              网页一键登录后即可同步你的 QQ 音乐个性化每日 30 首；也可以免登录直接听流行指数与精选热歌。
+            </Text>
+            <TouchableOpacity
+              onPress={() => global.app_event.showQQLogin()}
+              style={[styles.primaryBtn, { backgroundColor: c.accent }]}
+            >
+              <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
+                一键网页登录 QQ 音乐
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setBoardId('tx__4')}
+              style={[styles.secondaryBtn, { backgroundColor: c.card, borderColor: c.line }]}
+            >
+              <Icon name="play" size={12} color={c.accent} />
+              <Text size={13} color={c.text} style={{ fontWeight: '600' }}>
+                免登录听「QQ 流行指数」
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    )
+  }
 
   return (
     <View style={{ flex: 1 }}>
@@ -70,74 +207,45 @@ const QQDailyPanel = memo(() => {
         data={tracks}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
+        refreshing={refreshing}
+        onRefresh={() => {
+          void loadQQDaily(boardId, true)
+        }}
         contentContainerStyle={{ paddingBottom: 40 }}
-        ListHeaderComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 10, gap: 10 }}>
-            <View style={[styles.qqBanner, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Text size={14} color={c.text} style={{ fontWeight: '700' }}>
-                  {isQQLoggedIn ? 'QQ 音乐账号已连接' : '连接 QQ 音乐账号'}
+        ListHeaderComponent={subHeader}
+        ListEmptyComponent={
+          <View style={{ paddingVertical: 56, paddingHorizontal: 24, alignItems: 'center', gap: 12 }}>
+            {loading ? (
+              <ActivityIndicator color={c.accent} />
+            ) : (
+              <>
+                <Text size={13} color={c.muted} style={{ textAlign: 'center' }}>
+                  {errorMsg || '暂无数据'}
                 </Text>
-                <Text size={11} color={c.muted}>
-                  {isQQLoggedIn ? '已启用 QQ 音乐 Cookie，可同步体验高品曲库' : '一键网页登录后可携带 QQ 音乐 Cookie 畅听'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => global.app_event.showQQLogin()}
-                style={[styles.loginPill, { backgroundColor: isQQLoggedIn ? c.card : c.accent }]}
-              >
-                <Text size={11} color={isQQLoggedIn ? c.text : c.onAccent} style={{ fontWeight: '700' }}>
-                  {isQQLoggedIn ? '切换账号' : '网页登录'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                {([
-                  ['tx__4', '流行指数'],
-                  ['tx__27', '每日新歌'],
-                  ['tx__26', '精选热歌'],
-                ] as const).map(([id, label]) => {
-                  const active = boardId === id
-                  return (
+                {boardId === 'daily' && errorMsg ? (
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
                     <TouchableOpacity
-                      key={id}
-                      onPress={() => setBoardId(id)}
-                      style={[
-                        styles.subChip,
-                        {
-                          backgroundColor: active ? c.accentSoft : c.glass,
-                          borderColor: active ? c.accent : c.glassLine,
-                        },
-                      ]}
+                      onPress={() => {
+                        void loadQQDaily('daily')
+                      }}
+                      style={[styles.subChip, { backgroundColor: c.glass, borderColor: c.glassLine }]}
                     >
-                      <Text size={11} color={active ? c.accent : c.muted} style={{ fontWeight: active ? '700' : '500' }}>
-                        {label}
+                      <Text size={12} color={c.text}>
+                        重新加载
                       </Text>
                     </TouchableOpacity>
-                  )
-                })}
-              </View>
-              {tracks.length > 0 ? (
-                <TouchableOpacity
-                  onPress={() => {
-                    void playOnlineList('dailyrec_tx', tracks, 0)
-                  }}
-                  style={[styles.playAllBtn, { backgroundColor: c.accent }]}
-                >
-                  <Icon name="play" size={11} color={c.onAccent} />
-                  <Text size={11} color={c.onAccent} style={{ fontWeight: '700' }}>
-                    播放全部
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-        }
-        ListEmptyComponent={
-          <View style={{ paddingVertical: 56, alignItems: 'center' }}>
-            {loading ? <ActivityIndicator color={c.accent} /> : <Text size={13} color={c.muted}>暂无数据</Text>}
+                    <TouchableOpacity
+                      onPress={() => global.app_event.showQQLogin()}
+                      style={[styles.subChip, { backgroundColor: c.accent, borderColor: c.accent }]}
+                    >
+                      <Text size={12} color={c.onAccent} style={{ fontWeight: '700' }}>
+                        重新登录 QQ 音乐
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </>
+            )}
           </View>
         }
         renderItem={({ item, index }) => {
@@ -225,8 +333,8 @@ const Tabs = ({
     <View style={[styles.tabsWrap, { borderBottomColor: c.line }]}>
       <View style={[styles.platformSeg, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
         {([
+          ['tx', 'QQ 音乐推荐'],
           ['wy', '网易云日推'],
-          ['tx', 'QQ 每日精选'],
         ] as const).map(([id, label]) => {
           const active = platform === id
           return (
@@ -319,7 +427,7 @@ export default memo(() => {
   const theme = useTheme()
   const wyCookie = useSettingValue('common.wy_cookie')
   const wyLoggedIn = Boolean(wyCookie && wyCookie.trim().length > 10)
-  const [platform, setPlatform] = useState<PlatformTab>('wy')
+  const [platform, setPlatform] = useState<PlatformTab>('tx')
   const [activeTab, setActiveTab] = useState<'songs' | 'playlists'>('songs')
   const [isStylized, setIsStylized] = useState(false)
   const [showStylizedModal, setShowStylizedModal] = useState(false)
@@ -561,6 +669,22 @@ const styles = createStyle({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+  },
+  qqSubTabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  qqActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  inlineLink: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   qqBanner: {
     flexDirection: 'row',

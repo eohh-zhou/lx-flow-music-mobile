@@ -72,7 +72,8 @@ const defaultSetting: LX.AppSetting = {
   'player.isShowLyricTranslation': true,
   'player.isShowLyricRoma': false,
   'player.isShowNotificationImage': true,
-  'player.isS2t': true,
+  'player.isS2t': false,
+  'player.s2tDefaultMigrated': true,
   'player.isShowBluetoothLyric': false,
 
   'playDetail.isCoverSpin': true,
@@ -110,7 +111,8 @@ const defaultSetting: LX.AppSetting = {
   'list.isSaveScrollLocation': true,
   'list.addMusicLocationType': 'top',
   'list.isShowMyListSubMenu': true,
-  'list.isAutoSaveDailyRec': true,
+  'list.isAutoSaveDailyRec': false,
+  'list.autoSaveDailyRecDefaultMigrated': true,
   'list.isShowCover': true,
 
   'menu.playLater': true,
@@ -154,12 +156,6 @@ const defaultSetting: LX.AppSetting = {
   'theme.fontShadow': false,
   'theme.customBgPicPath': '',
   'theme.picOpacity': 76,
-}
-
-// 使用新年皮肤
-if (new Date().getMonth() < 2) {
-  defaultSetting['theme.id'] = 'happy_new_year'
-  defaultSetting['desktopLyric.style.lyricPlayedColor'] = 'rgba(255, 18, 34, 1)'
 }
 
 export default defaultSetting

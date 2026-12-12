@@ -144,6 +144,8 @@ test('audit fixes hold for Modal playlist sheet, unconditional hooks, back guard
 
   const defaultSettingSrc = fs.readFileSync(path.join(mobileRoot, 'src/config/defaultSetting.ts'), 'utf8')
   assert.match(defaultSettingSrc, /'playDetail\.isCoverSpin':\s*true/)
+  assert.match(defaultSettingSrc, /'player\.isS2t':\s*false/)
+  assert.match(defaultSettingSrc, /'list\.isAutoSaveDailyRec':\s*false/)
   const verticalPicSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/PlayDetail/Vertical/Pic.tsx'), 'utf8')
   assert.match(verticalPicSrc, /VinylDisc/)
   const miniPicSrc = fs.readFileSync(path.join(mobileRoot, 'src/components/player/PlayerBar/components/Pic.tsx'), 'utf8')
@@ -153,4 +155,9 @@ test('audit fixes hold for Modal playlist sheet, unconditional hooks, back guard
   const zhStrings = fs.readFileSync(path.join(mobileRoot, 'android/app/src/main/res/values-zh/strings.xml'), 'utf8')
   assert.match(defaultStrings, /<string name="app_name">拾音音乐<\/string>/)
   assert.match(zhStrings, /<string name="app_name">拾音音乐<\/string>/)
+
+  const dailyRecSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Views/DailyRec/index.tsx'), 'utf8')
+  assert.match(dailyRecSrc, /\['tx',\s*'QQ 音乐推荐'\][\s\S]*\['wy',\s*'网易云日推'\]/)
+  assert.match(dailyRecSrc, /useState<PlatformTab>\('tx'\)/)
+  assert.match(dailyRecSrc, /useState<QQSubTab>\('daily'\)/)
 })

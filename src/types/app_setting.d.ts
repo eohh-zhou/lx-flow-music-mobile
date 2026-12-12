@@ -224,6 +224,7 @@ declare global {
        * 是否将歌词从简体转换为繁体
        */
       'player.isS2t': boolean
+      'player.s2tDefaultMigrated'?: boolean
 
       /**
        * 是否启用蓝牙歌词
@@ -380,6 +381,7 @@ declare global {
 
       'list.isShowMyListSubMenu': boolean
       'list.isAutoSaveDailyRec': boolean
+      'list.autoSaveDailyRecDefaultMigrated'?: boolean
 
       'menu.playLater': boolean
       'menu.addTo': boolean

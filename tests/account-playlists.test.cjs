@@ -436,3 +436,54 @@ test('Online, Mine, MyList drawer, MyPlaylist and SDK files uphold accordion pla
   assert.match(wySongListSrc, /settingState\.setting\['common\.wy_cookie'\]/)
   assert.match(wySongListSrc, /list\?\.\[0\]\?\.img/)
 })
+
+test('fetchQQDailyRecommend queries dirid 202 via MusicU and maps personalized daily songs', async () => {
+  const cookie = 'uin=o987654321; qm_keyst=Q_H_L_validtoken999999'
+  let seenParam = null
+  const { mod } = createHarness({
+    httpFetch(url, options) {
+      if (url.includes('musicu.fcg')) {
+        seenParam = options.body.req_0.param
+        return {
+          promise: Promise.resolve({
+            statusCode: 200,
+            body: {
+              code: 0,
+              req_0: {
+                code: 0,
+                data: {
+                  dirinfo: { dissname: '今日私享', picurl: 'http://y.gtimg.cn/daily.jpg' },
+                  total_song_num: 1,
+                  songlist: [
+                    {
+                      songInfo: {
+                        id: 1001,
+                        mid: '00DailySongMid',
+                        title: '富士山下',
+                        interval: 258,
+                        singer: [{ name: '陈奕迅' }],
+                        album: { id: 2002, mid: '00AlbumMid', name: 'What\'s Going On...?' },
+                        file: { media_mid: '00DailySongMid', size_320mp3: 9000000 },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        }
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    },
+  })
+
+  const res = await mod.fetchQQDailyRecommend(cookie)
+  assert.equal(seenParam.dirid, 202)
+  assert.equal(seenParam.enc_host_uin, '987654321')
+  assert.equal(res.info.name, '今日私享')
+  assert.equal(res.info.img, 'https://y.gtimg.cn/daily.jpg')
+  assert.equal(res.list.length, 1)
+  assert.equal(res.list[0].name, '富士山下')
+  assert.equal(res.list[0].singer, '陈奕迅')
+  assert.equal(res.list[0].songmid, '00DailySongMid')
+})

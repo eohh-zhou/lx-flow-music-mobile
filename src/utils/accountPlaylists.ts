@@ -411,6 +411,51 @@ export const fetchQQAccountPlaylists = async (
 }
 
 /**
+ * Fetch personalized QQ Music daily recommendations (今日私享 · 每日 30 首, dirid: 202),
+ * matching desktop's getDailyRecommend protocol.
+ */
+export const fetchQQDailyRecommend = async (
+  cookie: string
+): Promise<{
+  info: { name: string; desc: string; img: string }
+  list: ReturnType<typeof mapQQRawSongToOldInfo>[]
+  total: number
+}> => {
+  const trimmed = (cookie || '').trim()
+  if (!trimmed) throw new Error('请先登录 QQ 音乐账号')
+  const uin = getQQUinFromCookie(trimmed)
+  const euin = parseCookieString(trimmed).get('euin') || ''
+  const hostUin = uin !== '0' ? uin : euin
+  if (!hostUin) throw new Error('QQ 音乐 Cookie 缺少账号标识，请重新登录')
+
+  const data = await requestQQMusicu(
+    {
+      module: 'music.srfDissInfo.DissInfo',
+      method: 'CgiGetDiss',
+      param: {
+        dirid: 202,
+        uinAttached: true,
+        enc_host_uin: hostUin,
+        local_time: Math.floor(Date.now() / 1000),
+      },
+    },
+    trimmed
+  )
+  const rawSongs: Array<Record<string, any>> = Array.isArray(data.songlist) ? data.songlist : []
+  const songs = rawSongs.map(mapQQRawSongToOldInfo).filter((s) => Boolean(s.songmid))
+  const dirinfo = data.dirinfo ?? {}
+  return {
+    info: {
+      name: String(dirinfo.dissname ?? dirinfo.title ?? '今日私享'),
+      desc: 'QQ 音乐每日推荐',
+      img: normalizeCoverUrl(dirinfo.picurl ?? dirinfo.logo) || pickFirstTrackCover(songs),
+    },
+    list: songs,
+    total: Number(data.total_song_num ?? songs.length),
+  }
+}
+
+/**
  * Lightweight lookup for a QQ playlist's first track album cover (fetches only top 3 tracks).
  */
 export const fetchQQPlaylistFirstTrackCover = async (

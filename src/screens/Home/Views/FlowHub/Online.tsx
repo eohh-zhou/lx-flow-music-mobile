@@ -65,7 +65,7 @@ export default () => {
               variant: 'sunset' as const,
               eyebrow: todayLabel,
               title: '每日推荐',
-              subtitle: '网易云日推与 QQ 每日精选',
+              subtitle: 'QQ 每日推荐与网易云日推',
             },
             {
               id: 'nav_bilibili' as const,
