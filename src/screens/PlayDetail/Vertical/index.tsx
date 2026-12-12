@@ -97,7 +97,7 @@ export default memo(({ componentId }: { componentId: string }) => {
     }
   }, [])
 
-  const hasCoverBackdrop = typeof resolvedMusic.pic === 'string' && /^https?:\/\//i.test(resolvedMusic.pic)
+  const hasCoverBackdrop = typeof resolvedMusic.pic === 'string' && /^(https?|file):\/\//i.test(resolvedMusic.pic)
 
   return (
     <View style={styles.root}>

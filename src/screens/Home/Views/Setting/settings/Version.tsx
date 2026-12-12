@@ -42,7 +42,7 @@ export default memo(() => {
   return (
     <Section title={t('setting_version')}>
       <View style={styles.content}>
-        <Text size={15}>LX Flow Music · v{process.versions.app}</Text>
+        <Text size={15}>拾音音乐 · v{process.versions.app}</Text>
         <Text size={13} color={theme['c-font-label']} style={styles.status}>
           {statusText}
         </Text>

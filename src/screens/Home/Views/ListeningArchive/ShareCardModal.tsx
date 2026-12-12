@@ -73,7 +73,7 @@ export default memo(
           : ''
       const topArtistText =
         showNames && summary.topArtists[0] ? `\n最常歌手：${summary.topArtists[0].name}` : ''
-      const message = `我的 LX Flow Music ${summary.periodLabel}（${summary.dateRangeLabel}）\n累计收听 ${summary.hoursText} 小时 · 活跃 ${summary.activeDays} 天 · 最长连续 ${summary.longestStreak} 天${topTrackText}${topArtistText}`
+      const message = `我的拾音音乐 ${summary.periodLabel}（${summary.dateRangeLabel}）\n累计收听 ${summary.hoursText} 小时 · 活跃 ${summary.activeDays} 天 · 最长连续 ${summary.longestStreak} 天${topTrackText}${topArtistText}`
       await Share.share({ message }).catch(() => {})
     }
 
@@ -115,7 +115,7 @@ export default memo(
                 <Circle cx="52" cy="540" r="120" fill={c.accent} opacity="0.14" />
 
                 <SvgText x="32" y="54" fill="#FFFFFF" fillOpacity="0.68" fontSize="13" fontWeight="600">
-                  LX FLOW MUSIC · 听歌档案
+                  拾音音乐 · 听歌档案
                 </SvgText>
                 <SvgText x="32" y="92" fill="#FFFFFF" fontSize="28" fontWeight="700">
                   {summary.periodLabel}
@@ -189,7 +189,7 @@ export default memo(
                 )}
 
                 <SvgText x="32" y="606" fill="#FFFFFF" fillOpacity="0.45" fontSize="11">
-                  用音乐记录每一个当下 · LX Flow Music
+                  用音乐记录每一个当下 · 拾音音乐
                 </SvgText>
               </Svg>
             </View>

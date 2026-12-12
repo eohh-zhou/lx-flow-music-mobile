@@ -75,7 +75,8 @@ const defaultSetting: LX.AppSetting = {
   'player.isS2t': true,
   'player.isShowBluetoothLyric': false,
 
-  'playDetail.isCoverSpin': false,
+  'playDetail.isCoverSpin': true,
+  'playDetail.vinylCoverMigrated': true,
   'playDetail.style.align': 'center',
   'playDetail.vertical.style.lrcFontSize': 200,
   'playDetail.horizontal.style.lrcFontSize': 220,

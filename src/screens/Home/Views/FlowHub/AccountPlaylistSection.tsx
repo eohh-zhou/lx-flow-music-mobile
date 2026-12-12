@@ -175,13 +175,6 @@ const PlatformAccordion = memo(
 
     const visibleList = groupTab === 'created' ? created : collected
 
-    const subtitle = useMemo(() => {
-      if (!isLoggedIn) return '未登录 · 点击展开去登录'
-      if (loading && items.length === 0) return '正在获取账号歌单...'
-      if (items.length > 0) return `自建 ${created.length} · 收藏 ${collected.length} · 点击${expanded ? '收起' : '展开'}`
-      return `已连接 · 点击展开查看歌单`
-    }, [isLoggedIn, loading, items.length, created.length, collected.length, expanded])
-
     return (
       <View style={[styles.card, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
         <TouchableOpacity
@@ -194,12 +187,9 @@ const PlatformAccordion = memo(
           <View style={[styles.platformIcon, { backgroundColor: config.brandBg }]}>
             <Icon name={config.iconName} rawSize={21} color={config.brandColor} />
           </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
             <Text size={15} color={c.text} style={{ fontWeight: '700' }} numberOfLines={1}>
               {config.title}
-            </Text>
-            <Text size={11} color={c.muted} numberOfLines={1}>
-              {subtitle}
             </Text>
           </View>
           <View
@@ -442,9 +432,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cardHeader: {
-    minHeight: 66,
+    minHeight: 58,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

@@ -48,10 +48,7 @@ export default () => {
   const listMusicAddRef = useRef<ListMusicAddType>(null)
   const listMusicMultiAddRef = useRef<ListAddMultiType>(null)
   const [reorderTarget, setReorderTarget] = useState<{ listId: string; focusMusicId?: string } | null>(null)
-  let musicDownloadModalRef = null
-  if (settingState.setting['download.enable']) {
-    musicDownloadModalRef = useRef<MusicDownloadModalType>(null)
-  }
+  const musicDownloadModalRef = useRef<MusicDownloadModalType>(null)
   const metadataEditTypeRef = useRef<MetadataEditType>(null)
   const listMenuRef = useRef<ListMenuType>(null)
   const musicToggleModalRef = useRef<MusicToggleModalType>(null)

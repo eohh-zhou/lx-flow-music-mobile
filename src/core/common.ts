@@ -22,6 +22,7 @@ import {
 import { showPactModal as handleShowPactModal } from '@/navigation'
 import { hideDesktopLyricView } from '@/utils/nativeModules/lyricDesktop'
 import { getPersistedUriList, selectManagedFolder } from '@/utils/fs'
+import { recordNavOrigin } from './navOrigin'
 const throttleSaveSetting = throttle(() => {
   void saveData(storageDataPrefix.setting, settingState.setting)
 })
@@ -89,7 +90,9 @@ export const setIsLandscapeImmersion = (isLandscapeImmersion: boolean) => {
 }
 
 export const setNavActiveId = (id: Parameters<typeof commonActions.setNavActiveId>['0']) => {
-  if (id == commonState.navActiveId) return
+  const prevId = commonState.navActiveId
+  if (id == prevId) return
+  recordNavOrigin(prevId, id)
   commonActions.setNavActiveId(id)
   if (id != 'nav_setting' && id != 'nav_play_history') {
     commonActions.setLastNavActiveId(id)

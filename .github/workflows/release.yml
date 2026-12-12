@@ -113,7 +113,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: LX Flow Music Mobile ${{ env.RELEASE_TAG }}
+          name: 拾音音乐 ${{ env.RELEASE_TAG }}
           body_path: RELEASE_NOTES.md
           make_latest: 'true'
           draft: false

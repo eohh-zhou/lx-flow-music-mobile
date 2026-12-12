@@ -83,3 +83,74 @@ test('SAF imports check document access while downloaded files use ordinary file
   assert.equal(await fs.existsFile('file:///storage/Music/track.mp3'), true)
   assert.deepEqual(calls, [['document', uri], ['disk', '/storage/Music/track.mp3'], ['disk', '/storage/Music/track.mp3']])
 })
+
+test('navOrigin tracks originating primary tab across secondary pages and falls back safely', () => {
+  const navOrigin = loadModules({ '@/config/flowUi': { primaryTab } })('src/core/navOrigin.ts')
+  navOrigin.clearNavOrigins()
+
+  // Without recorded origin, falls back to static primaryTab (and primary tabs fall back to nav_home)
+  assert.equal(navOrigin.getBackTarget('nav_top'), 'nav_online')
+  assert.equal(navOrigin.getBackTarget('nav_setting'), 'nav_mine')
+  assert.equal(navOrigin.getBackTarget('nav_mine'), 'nav_home')
+
+  // Entering shared secondary pages from Discover returns to Discover
+  navOrigin.recordNavOrigin('nav_home', 'nav_top')
+  assert.equal(navOrigin.getBackTarget('nav_top'), 'nav_home')
+  navOrigin.recordNavOrigin('nav_home', 'nav_daily_rec')
+  assert.equal(navOrigin.getBackTarget('nav_daily_rec'), 'nav_home')
+
+  // Chained secondary jump inherits originating primary tab
+  navOrigin.recordNavOrigin('nav_daily_rec', 'nav_setting')
+  assert.equal(navOrigin.getBackTarget('nav_setting'), 'nav_home')
+
+  // Entering Setting from Online returns to Online
+  navOrigin.recordNavOrigin('nav_online', 'nav_setting')
+  assert.equal(navOrigin.getBackTarget('nav_setting'), 'nav_online')
+
+  // Switching to a primary tab clears stale secondary origins
+  navOrigin.recordNavOrigin('nav_setting', 'nav_mine')
+  assert.equal(navOrigin.getBackTarget('nav_setting'), 'nav_mine')
+  assert.equal(navOrigin.getBackTarget('nav_top'), 'nav_online')
+})
+
+test('audit fixes hold for Modal playlist sheet, unconditional hooks, back guard, status bar, drawer, and local blur cover', () => {
+  const mobileRoot = path.resolve(__dirname, '..')
+  const panelSrc = fs.readFileSync(path.join(mobileRoot, 'src/components/common/AnimatedSlideUpPanel.tsx'), 'utf8')
+  assert.match(panelSrc, /<Modal\b/)
+
+  const musicListSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Views/Mylist/MusicList/index.tsx'), 'utf8')
+  assert.doesNotMatch(musicListSrc, /if\s*\([^)]*download\.enable[^)]*\)\s*\{[^}]*useRef/)
+  assert.match(musicListSrc, /const musicDownloadModalRef = useRef/)
+
+  const songlistDetailSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/SonglistDetail/index.tsx'), 'utf8')
+  assert.match(songlistDetailSrc, /if\s*\(\s*handleBack\s*\)\s*\{/)
+
+  const mineSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Views/FlowHub/Mine.tsx'), 'utf8')
+  assert.match(mineSrc, /useNavActiveId\(\)/)
+  assert.match(mineSrc, /paddingTop:\s*statusbarHeight/)
+
+  const drawerSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Vertical/DrawerNav.tsx'), 'utf8')
+  assert.match(drawerSrc, /backgroundColor:\s*c\.accent/)
+  assert.match(drawerSrc, /color=\{c\.onAccent\}/)
+  assert.doesNotMatch(drawerSrc, /我的列表/)
+
+  const playDetailSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/PlayDetail/Vertical/index.tsx'), 'utf8')
+  assert.match(playDetailSrc, /https\?\|file/)
+
+  const drawerFixedSrc = fs.readFileSync(path.join(mobileRoot, 'src/components/common/DrawerLayoutFixed.tsx'), 'utf8')
+  assert.match(drawerFixedSrc, /BackHandler\.addEventListener\('hardwareBackPress'/)
+  assert.match(drawerFixedSrc, /onDrawerOpen=\{handleDrawerOpen\}/)
+  assert.match(drawerFixedSrc, /onDrawerClose=\{handleDrawerClose\}/)
+
+  const defaultSettingSrc = fs.readFileSync(path.join(mobileRoot, 'src/config/defaultSetting.ts'), 'utf8')
+  assert.match(defaultSettingSrc, /'playDetail\.isCoverSpin':\s*true/)
+  const verticalPicSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/PlayDetail/Vertical/Pic.tsx'), 'utf8')
+  assert.match(verticalPicSrc, /VinylDisc/)
+  const miniPicSrc = fs.readFileSync(path.join(mobileRoot, 'src/components/player/PlayerBar/components/Pic.tsx'), 'utf8')
+  assert.match(miniPicSrc, /discGroove/)
+
+  const defaultStrings = fs.readFileSync(path.join(mobileRoot, 'android/app/src/main/res/values/strings.xml'), 'utf8')
+  const zhStrings = fs.readFileSync(path.join(mobileRoot, 'android/app/src/main/res/values-zh/strings.xml'), 'utf8')
+  assert.match(defaultStrings, /<string name="app_name">拾音音乐<\/string>/)
+  assert.match(zhStrings, /<string name="app_name">拾音音乐<\/string>/)
+})

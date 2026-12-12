@@ -225,8 +225,11 @@ export default ({ info, onBack, initialScrollToInfo }: { info: ListInfoItem, onB
       }
 
       // 否则，处理返回事件，关闭当前的歌单详情浮层
-      handleBack()
-      return true
+      if (handleBack) {
+        handleBack()
+        return true
+      }
+      return false
     }
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress)
     return () => subscription.remove()

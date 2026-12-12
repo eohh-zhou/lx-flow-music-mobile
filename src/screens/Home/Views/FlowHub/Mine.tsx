@@ -6,7 +6,7 @@ import FlowIcon from '@/components/common/FlowIcon'
 import { Icon } from '@/components/common/Icon'
 import { useFlowColors } from '@/theme/flow'
 import { useTheme } from '@/store/theme/hook'
-import { useStatusbarHeight } from '@/store/common/hook'
+import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useWyFollowedArtists, useWySubscribedAlbums } from '@/store/user/hook'
 import { setNavActiveId } from '@/core/common'
@@ -33,6 +33,7 @@ const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 }
 export default () => {
   const theme = useTheme()
   const c = useFlowColors()
+  const activeNavId = useNavActiveId()
   const statusbarHeight = useStatusbarHeight()
   const profile = useUserProfile()
   const { lists, songsByListId, counts, covers, localTracks, error, refresh } = useLibrarySnapshot()
@@ -100,10 +101,13 @@ export default () => {
   }, [customAvatarUri])
 
   useEffect(() => {
-    if (!searchVisible && commonState.navActiveId === 'nav_mine') {
+    if (activeNavId !== 'nav_mine') return
+    if (selectedPlaylist || searchVisible) {
+      RNStatusBar.setBarStyle(c.dark ? 'light-content' : 'dark-content', true)
+    } else {
       RNStatusBar.setBarStyle('light-content', true)
     }
-  }, [searchVisible])
+  }, [activeNavId, selectedPlaylist, searchVisible, c.dark])
 
   const displayAvatar = (!avatarFailed && customAvatarUri) ? customAvatarUri : fallbackAvatar
   const sheetBg = c.dark ? c.surface : '#FFFFFF'
@@ -275,10 +279,9 @@ export default () => {
 
               <TouchableOpacity
                 hitSlop={HIT_SLOP}
-                onPress={() => {
-                  setMainTab('music')
-                  setPlaylistsExpanded(true)
-                }}
+                accessibilityRole="button"
+                accessibilityLabel="打开我的歌单"
+                onPress={() => openList(orderedLocalLists[0]?.id || 'love')}
                 style={mineStyles.metaItem}
               >
                 <Text size={13} color="#FFFFFF" style={mineStyles.metaNum}>
@@ -661,7 +664,12 @@ export default () => {
       />
 
       {selectedPlaylist ? (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: theme['c-content-background'] }]}>
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: theme['c-content-background'], paddingTop: statusbarHeight },
+          ]}
+        >
           <SonglistDetail info={selectedPlaylist} onBack={handleCloseDetail} initialScrollToInfo={null} />
         </View>
       ) : null}

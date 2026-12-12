@@ -69,7 +69,7 @@ export default memo(({ isHome = false }: { componentId?: string; isHome?: boolea
   </>
 })
 const styles = StyleSheet.create({
-  bar: { minHeight: 56, paddingLeft: 8, paddingRight: 4, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  bar: { minHeight: 56, paddingLeft: 6, paddingRight: 4, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   track: { flex: 1, minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10 },
   button: { minWidth: 42, minHeight: 42, alignItems: 'center', justifyContent: 'center' },
 })

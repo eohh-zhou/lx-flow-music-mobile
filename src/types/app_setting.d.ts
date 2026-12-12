@@ -236,6 +236,7 @@ declare global {
       'playDetail.style.align': 'center' | 'left' | 'right'
 
       'playDetail.isCoverSpin': boolean
+      'playDetail.vinylCoverMigrated'?: boolean
       /**
        * 竖屏歌词字体大小
        */

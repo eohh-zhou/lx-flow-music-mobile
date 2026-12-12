@@ -7,13 +7,9 @@ import Text from '@/components/common/Text'
 import StatusBar from '@/components/common/StatusBar'
 import { setNavActiveId } from '@/core/common'
 import { openDiscoverySearch, openSettingSection } from '@/core/flowNavigation'
+import { getBackTarget } from '@/core/navOrigin'
 import { useFlowColors } from '@/theme/flow'
 import { primaryTab } from '@/config/flowUi'
-
-const subtitles: Record<string, string> = {
-  nav_online: '账号歌单、每日精选与私有云曲库',
-  nav_mine: '收藏、歌单与个人曲库',
-}
 
 const titleOverrides: Record<string, string> = {
   nav_online: '乐库',
@@ -42,10 +38,9 @@ export default () => {
       {id === 'nav_home' ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="搜索歌曲、歌手、专辑" onPress={openDiscoverySearch} style={[styles.search, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
         <Icon name="search-2" rawSize={19} color={c.muted} /><Text size={14} color={c.muted}>搜索歌曲、歌手、专辑</Text>
       </TouchableOpacity> : <>
-        {secondary && <TouchableOpacity accessibilityRole="button" accessibilityLabel="返回" style={styles.button} onPress={() => setNavActiveId(primaryTab(id))}><Icon name="chevron-left" rawSize={23} color={c.text} /></TouchableOpacity>}
-        <View style={{ flex: 1, gap: 4 }}>
+        {secondary && <TouchableOpacity accessibilityRole="button" accessibilityLabel="返回" style={styles.button} onPress={() => setNavActiveId(getBackTarget(id))}><Icon name="chevron-left" rawSize={23} color={c.text} /></TouchableOpacity>}
+        <View style={{ flex: 1 }}>
           <Text size={secondary ? 21 : 25} color={c.text} style={{ fontWeight: '700' }} numberOfLines={1}>{title}</Text>
-          {!secondary && !!subtitles[id] && <Text size={11} color={c.muted}>{subtitles[id]}</Text>}
         </View>
       </>}
       {id === 'nav_home' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="听歌识曲" onPress={() => setNavActiveId('nav_song_recognizer')} style={[styles.iconPill, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
@@ -58,7 +53,7 @@ export default () => {
   </View>
 }
 const styles = StyleSheet.create({
-  header: { minHeight: 68, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  header: { minHeight: 58, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', gap: 10 },
   search: { flex: 1, minHeight: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 9 },
   button: { minWidth: 42, minHeight: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   iconPill: { width: 42, height: 42, borderRadius: 21, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },

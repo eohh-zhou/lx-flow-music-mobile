@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import {
+  BackHandler,
   DrawerLayoutAndroid,
   type DrawerLayoutAndroidProps,
   View,
@@ -7,6 +8,7 @@ import {
 } from 'react-native'
 // import { getWindowSise } from '@/utils/tools'
 import { usePageVisible, useBgPic } from '@/store/common/hook'
+import commonState from '@/store/common/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { type COMPONENT_IDS } from '@/config/constant'
 
@@ -23,14 +25,43 @@ export interface DrawerLayoutFixedType {
 }
 
 const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(
-  ({ visibleNavNames, widthPercentage, widthPercentageMax, children, ...props }, ref) => {
+  ({ visibleNavNames, widthPercentage, widthPercentageMax, children, onDrawerOpen, onDrawerClose, ...props }, ref) => {
     const drawerLayoutRef = useRef<DrawerLayoutAndroid>(null)
     const [w, setW] = useState<number | `${number}%`>('100%')
     const [drawerWidth, setDrawerWidth] = useState(0)
     const changedRef = useRef({ width: 0, changed: false })
+    const backSubRef = useRef<{ remove: () => void } | null>(null)
 
     const bgPic = useBgPic()
     const dynamicBg = useSettingValue('theme.dynamicBg')
+
+    const detachBackHandler = useCallback(() => {
+      if (backSubRef.current) {
+        backSubRef.current.remove()
+        backSubRef.current = null
+      }
+    }, [])
+
+    const attachBackHandler = useCallback(() => {
+      if (backSubRef.current) return
+      backSubRef.current = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (commonState.componentIds.length > 1) return false
+        drawerLayoutRef.current?.closeDrawer()
+        return true
+      })
+    }, [])
+
+    useEffect(() => detachBackHandler, [detachBackHandler])
+
+    const handleDrawerOpen = useCallback(() => {
+      attachBackHandler()
+      onDrawerOpen?.()
+    }, [attachBackHandler, onDrawerOpen])
+
+    const handleDrawerClose = useCallback(() => {
+      detachBackHandler()
+      onDrawerClose?.()
+    }, [detachBackHandler, onDrawerClose])
 
     const fixDrawerWidth = useCallback(() => {
       if (!changedRef.current.width) return
@@ -60,16 +91,18 @@ const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(
       ref,
       () => ({
         openDrawer() {
+          attachBackHandler()
           drawerLayoutRef.current?.openDrawer()
         },
         closeDrawer() {
+          detachBackHandler()
           drawerLayoutRef.current?.closeDrawer()
         },
         fixWidth() {
           fixDrawerWidth()
         },
       }),
-      [fixDrawerWidth]
+      [attachBackHandler, detachBackHandler, fixDrawerWidth]
     )
 
     const handleLayout = useCallback(
@@ -103,6 +136,8 @@ const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(
           ref={drawerLayoutRef}
           keyboardDismissMode="on-drag"
           drawerWidth={drawerWidth}
+          onDrawerOpen={handleDrawerOpen}
+          onDrawerClose={handleDrawerClose}
           {...props}
         >
           <View style={{ marginRight: w == '100%' ? 0 : -1, flex: 1 }}>{children}</View>

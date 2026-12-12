@@ -134,7 +134,12 @@ export const initSetting = async () => {
   }
 
   // console.log(setting)
-  const updatedSetting = updateSetting(migrateFlowUi(setting), true)
+  const migratedFlow = migrateFlowUi(setting)
+  const migratedSetting: Partial<LX.AppSetting> =
+    setting && !setting['playDetail.vinylCoverMigrated']
+      ? { ...migratedFlow, 'playDetail.isCoverSpin': true, 'playDetail.vinylCoverMigrated': true }
+      : migratedFlow
+  const updatedSetting = updateSetting(migratedSetting, true)
   void saveData(storageDataPrefix.setting, updatedSetting.setting)
 
   return updatedSetting

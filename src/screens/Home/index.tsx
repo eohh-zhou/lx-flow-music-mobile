@@ -4,7 +4,7 @@ import PageContent from '@/components/PageContent'
 import {setComponentId, setNavActiveId} from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import Vertical from './Vertical'
-import { primaryTab } from '@/config/flowUi'
+import { getBackTarget } from '@/core/navOrigin'
 import Horizontal from './Horizontal'
 import { navigations } from '@/navigation'
 import ArtistSelectorManager from '@/components/ArtistSelectorManager'
@@ -62,8 +62,7 @@ export default ({ componentId }: Props) => {
       }
 
       if (commonState.navActiveId !== 'nav_home') {
-        const parent = primaryTab(commonState.navActiveId)
-        setNavActiveId(parent === commonState.navActiveId ? 'nav_home' : parent)
+        setNavActiveId(getBackTarget(commonState.navActiveId))
         return true
       }
 

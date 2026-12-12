@@ -256,7 +256,7 @@ const updateMetaInfo = async (mInfo: LX.Player.MusicInfo, lyric?: string) => {
   )
 
   // Update home screen widget
-  const widgetTitle = mInfo.name ?? 'LX Flow Music'
+  const widgetTitle = mInfo.name ?? '拾音音乐'
   const widgetArtist = mInfo.singer ? `${mInfo.singer}${mInfo.album ? ` · ${mInfo.album}` : ''}` : '未在播放'
   void updateWidget(widgetTitle, widgetArtist, state.isPlaying, artwork).catch(() => { })
 }

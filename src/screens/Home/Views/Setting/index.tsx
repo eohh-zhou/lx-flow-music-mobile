@@ -10,6 +10,7 @@ import searchIndex from './searchIndex.json'
 import commonState from '@/store/common/state'
 import { setNavActiveId } from '@/core/common'
 import { consumeSettingEntry } from '@/core/flowNavigation'
+import { getBackTarget } from '@/core/navOrigin'
 export type { SettingScreenIds } from './Main'
 
 const groups: Array<{ title: string; ids: SettingScreenIds[] }> = [
@@ -28,7 +29,7 @@ const categories: Record<SettingScreenIds, { title: string; detail: string; icon
   backup: { title: '备份与恢复', detail: '导出歌单、导入已有数据', icon: 'sd-card' },
   other: { title: '存储与其他', detail: '缓存管理与不喜欢的歌曲', icon: 'eraser' },
   version: { title: '软件更新', detail: '查看版本与更新信息', icon: 'available_updates' },
-  about: { title: '关于听流音乐', detail: '应用信息、开源项目与许可', icon: 'help' },
+  about: { title: '关于拾音音乐', detail: '应用信息、开源项目与许可', icon: 'help' },
 }
 export default () => {
   const c = useFlowColors()
@@ -40,7 +41,7 @@ export default () => {
     if (commonState.componentIds.length !== 1 || commonState.navActiveId !== 'nav_setting') return false
     if (selected) setSelected(null)
     else if (query) setQuery('')
-    else setNavActiveId('nav_mine')
+    else setNavActiveId(getBackTarget('nav_setting'))
     return true
   }, [selected, query])
   useBackHandler(back)

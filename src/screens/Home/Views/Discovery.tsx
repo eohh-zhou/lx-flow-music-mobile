@@ -105,9 +105,6 @@ export default () => {
         <Text size={23} color={c.text} style={styles.title}>
           今天，听点什么
         </Text>
-        <Text size={12} color={c.muted} style={{ marginTop: 4 }}>
-          从你常听的旋律出发，发现新的心动
-        </Text>
       </View>
 
       {/* 快捷入口（去重且直达核心功能） */}

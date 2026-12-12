@@ -75,12 +75,6 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
   const showCover = useSettingValue('list.isShowCover')
   const rowInfo = useRef({ rowNum: undefined, rowWidth: '100%' } as const).current
 
-  useImperativeHandle(ref, () => ({
-    show() {
-      setIsVisible(true)
-    },
-  }))
-
   const { activeIndex, totalCount } = useMemo(() => {
     if (!playlist.length) return { activeIndex: -1, totalCount: 0 }
     const index = playlist.findIndex(
@@ -97,9 +91,16 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
     }
   }, [playerInfo.playerListId])
 
+  useImperativeHandle(ref, () => ({
+    show() {
+      setIsVisible(true)
+      refreshList()
+      panelRef.current?.setVisible(true)
+    },
+  }), [refreshList])
+
   useEffect(() => {
     if (isVisible) {
-      panelRef.current?.setVisible(true)
       refreshList()
     }
   }, [isVisible, refreshList])

@@ -24,16 +24,16 @@ export default memo(() => {
   return (
     <Section title={t('setting_about')}>
       <View style={styles.part}>
-        <Text style={styles.text}>LX Flow Music 安卓版，基于 LX Music、LX-N Music 与 LX-X Music 的公开源码继续开发。</Text>
+        <Text style={styles.text}>拾音音乐（LX Flow Music）安卓版，基于 LX Music、LX-N Music 与 LX-X Music 的公开源码继续开发。</Text>
       </View>
       <View style={styles.part}>
         <Text style={styles.text}>感谢原项目作者和贡献者。源码保留上游 Apache-2.0 许可证与版权声明。</Text>
       </View>
       <TouchableOpacity onPress={() => openUrl('https://github.com/eohh-zhou/lx-flow-music-mobile')}>
-        <Text style={textLinkStyle}>LX Flow Music 安卓版 GitHub 开源仓库</Text>
+        <Text style={textLinkStyle}>拾音音乐安卓版 GitHub 开源仓库</Text>
       </TouchableOpacity>
       <TouchableOpacity onPress={() => openUrl('https://github.com/eohh-zhou/lx-flow-music-desktop')}>
-        <Text style={textLinkStyle}>LX Flow Music 桌面版 GitHub 开源仓库</Text>
+        <Text style={textLinkStyle}>桌面版 GitHub 开源仓库</Text>
       </TouchableOpacity>
       <TouchableOpacity onPress={() => openUrl('https://github.com/WalnutBai/lx-lxwalnut-music-mobile')}>
         <Text style={textLinkStyle}>LX-X Music 上游项目</Text>

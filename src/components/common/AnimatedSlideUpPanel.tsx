@@ -1,105 +1,113 @@
-import React, {forwardRef, useImperativeHandle, useRef, useEffect, useCallback, useState} from 'react';
-import { Animated, View, StyleSheet, TouchableWithoutFeedback, BackHandler } from 'react-native';
-import { useWindowSize } from '@/utils/hooks';
+import React, { forwardRef, useImperativeHandle, useRef, useCallback, useState } from 'react'
+import { Animated, Modal, View, StyleSheet, TouchableWithoutFeedback } from 'react-native'
+import { useWindowSize } from '@/utils/hooks'
 
 export interface AnimatedSlideUpPanelType {
-  setVisible: (visible: boolean) => void;
+  setVisible: (visible: boolean) => void
 }
 
 interface Props {
-  children: React.ReactNode;
-  onHide?: () => void;
+  children: React.ReactNode
+  onHide?: () => void
 }
 
 const AnimatedSlideUpPanel = forwardRef<AnimatedSlideUpPanelType, Props>(({ children, onHide }, ref) => {
-  const { height: windowHeight } = useWindowSize();
-  const [isVisible, setIsVisible] = useState(false);
-  const animatedValue = useRef(new Animated.Value(windowHeight)).current;
+  const { height: windowHeight } = useWindowSize()
+  const panelHeight = Math.max(360, Math.round(windowHeight * 0.62))
+  const [isVisible, setIsVisible] = useState(false)
+  const visibleRef = useRef(false)
+  const animatedValue = useRef(new Animated.Value(panelHeight)).current
 
   const show = useCallback(() => {
-    setIsVisible(true);
-    Animated.timing(animatedValue, {
-      toValue: 0,
-      duration: 0,
-      useNativeDriver: true,
-    }).start();
-  }, [animatedValue]);
+    visibleRef.current = true
+    animatedValue.setValue(panelHeight)
+    setIsVisible(true)
+    requestAnimationFrame(() => {
+      Animated.timing(animatedValue, {
+        toValue: 0,
+        duration: 210,
+        useNativeDriver: true,
+      }).start()
+    })
+  }, [animatedValue, panelHeight])
 
   const hide = useCallback(() => {
+    if (!visibleRef.current) return
+    visibleRef.current = false
     Animated.timing(animatedValue, {
-      toValue: windowHeight,
-      duration: 0,
+      toValue: panelHeight,
+      duration: 180,
       useNativeDriver: true,
     }).start(() => {
-      setIsVisible(false);
-      onHide?.();
-    });
-  }, [animatedValue, windowHeight, onHide]);
+      setIsVisible(false)
+      onHide?.()
+    })
+  }, [animatedValue, panelHeight, onHide])
 
   useImperativeHandle(ref, () => ({
     setVisible: (visible: boolean) => {
       if (visible) {
-        show();
+        show()
       } else {
-        hide();
+        hide()
       }
     },
-  }));
-
-  useEffect(() => {
-    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (isVisible) {
-        hide();
-        return true; // 阻止事件冒泡
-      }
-      return false;
-    });
-
-    return () => backHandler.remove();
-  }, [isVisible, hide]);
+  }), [show, hide])
 
   if (!isVisible) {
-    return null;
+    return null
   }
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <TouchableWithoutFeedback onPress={hide}>
+    <Modal
+      transparent
+      statusBarTranslucent
+      visible={isVisible}
+      animationType="none"
+      onRequestClose={hide}
+    >
+      <View style={styles.root} pointerEvents="box-none">
+        <TouchableWithoutFeedback onPress={hide}>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: 'rgba(0, 0, 0, 0.42)',
+                opacity: animatedValue.interpolate({
+                  inputRange: [0, panelHeight],
+                  outputRange: [1, 0],
+                  extrapolate: 'clamp',
+                }),
+              },
+            ]}
+          />
+        </TouchableWithoutFeedback>
         <Animated.View
           style={[
-            StyleSheet.absoluteFill,
+            styles.panel,
             {
-              backgroundColor: 'rgba(0, 0, 0, 0.3)',
-              opacity: animatedValue.interpolate({
-                inputRange: [0, windowHeight],
-                outputRange: [1, 0],
-              }),
+              height: panelHeight,
+              transform: [{ translateY: animatedValue }],
             },
           ]}
-        />
-      </TouchableWithoutFeedback>
-      <Animated.View
-        style={[
-          styles.panel,
-          {
-            transform: [{ translateY: animatedValue }],
-          },
-        ]}
-      >
-        {children}
-      </Animated.View>
-    </View>
-  );
-});
+        >
+          {children}
+        </Animated.View>
+      </View>
+    </Modal>
+  )
+})
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   panel: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    height: '50%',
   },
-});
+})
 
-export default AnimatedSlideUpPanel;
+export default AnimatedSlideUpPanel

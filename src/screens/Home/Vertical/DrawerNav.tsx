@@ -1,193 +1,215 @@
-import { memo, useMemo } from 'react'
+import { memo } from 'react'
 import { ScrollView, TouchableOpacity, View } from 'react-native'
-import { useI18n } from '@/lang'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
 import { useTheme } from '@/store/theme/hook'
+import { useFlowColors } from '@/theme/flow'
 import { Icon } from '@/components/common/Icon'
-import { SvgIcon } from '@/components/common/SvgIcon'
+import FlowIcon from '@/components/common/FlowIcon'
 import { confirmDialog, createStyle, exitApp as backHome } from '@/utils/tools'
-import { NAV_MENUS, LIST_IDS } from '@/config/constant'
-import type { InitState } from '@/store/common/state'
 import { exitApp, setNavActiveId } from '@/core/common'
+import { openSettingSection } from '@/core/flowNavigation'
 import Text from '@/components/common/Text'
 import { useSettingValue } from '@/store/setting/hook'
-import React, { useState, useRef, useCallback } from 'react'
-import { Animated, Easing } from 'react-native'
-import { useMyList } from '@/store/list/hook'
-import { setActiveList, updateUserListPosition } from '@/core/list'
-import { navigations } from "@/navigation"
+import { navigations } from '@/navigation'
 import commonState from '@/store/common/state'
+import type { NAV_ID_Type } from '@/config/constant'
 
-const CollapsibleMyListItem = () => {
-  const t = useI18n();
-  const theme = useTheme();
-  const allList = useMyList();
-  const [isExpanded, setExpanded] = useState(false);
-  const animation = useRef(new Animated.Value(0)).current;
-  const contentHeight = useRef(0);
+interface DrawerItem {
+  id: NAV_ID_Type | 'drawer_downloads'
+  label: string
+  icon: string
+}
 
-  const toggleCollapse = () => {
-    const toValue = isExpanded ? 0 : 1;
-    Animated.timing(animation, {
-      toValue,
-      duration: 300,
-      easing: Easing.inOut(Easing.ease),
-      useNativeDriver: false,
-    }).start();
-    setExpanded(!isExpanded);
-  };
+const DRAWER_GROUPS: ReadonlyArray<{ title: string; items: readonly DrawerItem[] }> = [
+  {
+    title: '导航与探索',
+    items: [
+      { id: 'nav_home', label: '发现', icon: 'home' },
+      { id: 'nav_online', label: '乐库', icon: 'svg:album-disc' },
+      { id: 'nav_mine', label: '我的', icon: 'svg:artist' },
+      { id: 'nav_song_recognizer', label: '听歌识曲', icon: 'svg:mic-wave' },
+      { id: 'nav_recommendations', label: '为你推荐', icon: 'svg:sparkles' },
+      { id: 'nav_daily_rec', label: '每日推荐', icon: 'music_time' },
+      { id: 'nav_bilibili', label: 'B 站音乐', icon: 'svg:bilibili' },
+    ],
+  },
+  {
+    title: '曲库与云盘',
+    items: [
+      { id: 'nav_love', label: '我的歌单', icon: 'love' },
+      { id: 'nav_local', label: '本地与下载', icon: 'sd-card' },
+      { id: 'nav_listening', label: '听歌档案', icon: 'svg:chart' },
+      { id: 'nav_play_history', label: '最近播放', icon: 'music_time' },
+      { id: 'nav_webdav', label: 'WebDAV 音乐', icon: 'svg:webdav' },
+      { id: 'nav_onedrive', label: 'OneDrive 音乐', icon: 'svg:onedrive' },
+      { id: 'drawer_downloads', label: '下载管理', icon: 'download-2' },
+    ],
+  },
+]
 
-  const handleSelect = useCallback((listId: string) => {
-    setNavActiveId('nav_love');
-    setActiveList(listId);
-    global.app_event.changeMenuVisible(false);
-  }, []);
+const DrawerHeader = () => {
+  const c = useFlowColors()
+  const statusBarHeight = useStatusbarHeight()
+  return (
+    <View
+      style={[
+        styles.headerWrap,
+        {
+          paddingTop: statusBarHeight + 18,
+          backgroundColor: c.accent,
+        },
+      ]}
+    >
+      <View style={styles.header}>
+        <Icon name="logo" color={c.onAccent} rawSize={26} />
+        <View style={{ flex: 1 }}>
+          <Text size={19} color={c.onAccent} style={{ fontWeight: '700' }}>
+            拾音音乐
+          </Text>
+          <Text size={11} color={c.onAccent} style={{ opacity: 0.85, marginTop: 2 }}>
+            多平台曲库 · 听歌识曲 · 云端同步
+          </Text>
+        </View>
+      </View>
+    </View>
+  )
+}
 
-  const handleMoveUp = useCallback((listId: string) => {
-    const userLists = allList.filter(l => l.id !== LIST_IDS.DEFAULT && l.id !== LIST_IDS.LOVE);
-    const currentIndex = userLists.findIndex(l => l.id === listId);
-    if (currentIndex <= 0) return;
-    
-    const prevList = userLists[currentIndex - 1];
-    if (!prevList) return;
+export default memo(() => {
+  const theme = useTheme()
+  const c = useFlowColors()
+  const activeId = useNavActiveId()
+  const showBackBtn = useSettingValue('common.showBackBtn')
+  const showExitBtn = useSettingValue('common.showExitBtn')
 
-    updateUserListPosition(currentIndex - 1, [listId]);
-  }, [allList]);
+  const handlePress = (id: DrawerItem['id']) => {
+    global.app_event.changeMenuVisible(false)
+    if (id === 'drawer_downloads') {
+      const topId = commonState.componentIds[commonState.componentIds.length - 1]?.id
+      if (topId) navigations.pushDownloadManagerScreen(topId)
+      return
+    }
+    setNavActiveId(id)
+  }
 
-  const handleMoveDown = useCallback((listId: string) => {
-    const userLists = allList.filter(l => l.id !== LIST_IDS.DEFAULT && l.id !== LIST_IDS.LOVE);
-    const currentIndex = userLists.findIndex(l => l.id === listId);
-    if (currentIndex < 0 || currentIndex >= userLists.length - 1) return;
+  const handleOpenSettings = () => {
+    global.app_event.changeMenuVisible(false)
+    openSettingSection()
+  }
 
-    updateUserListPosition(currentIndex + 1, [listId]);
-  }, [allList]);
-
-  const animatedHeight = animation.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, contentHeight.current],
-  });
-
-  const animatedOpacity = animation.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [0, 0, 1],
-  });
+  const handleExit = () => {
+    void confirmDialog({
+      message: global.i18n.t('exit_app_tip'),
+      confirmButtonText: global.i18n.t('list_remove_tip_button'),
+    }).then((isExit) => {
+      if (!isExit) return
+      exitApp('Exit Btn')
+    })
+  }
 
   return (
-    <View>
-      <TouchableOpacity style={styles.menuItem} onPress={toggleCollapse}>
-        <View style={styles.iconContent}>
-          <Icon name="love" size={20} color={theme['c-font-label']} />
+    <View style={[styles.container, { backgroundColor: c.dark ? c.surface : theme['c-content-background'] }]}>
+      <DrawerHeader />
+      <ScrollView style={styles.menus} showsVerticalScrollIndicator={false}>
+        <View style={styles.list}>
+          {DRAWER_GROUPS.map((group, gIdx) => (
+            <View key={group.title} style={gIdx > 0 ? [styles.groupDivider, { borderTopColor: c.line }] : undefined}>
+              <Text size={11} color={c.muted} style={styles.groupTitle}>
+                {group.title}
+              </Text>
+              {group.items.map((item) => {
+                const active = activeId === item.id
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    activeOpacity={0.74}
+                    accessibilityRole="button"
+                    onPress={() => handlePress(item.id)}
+                    style={[
+                      styles.menuItem,
+                      active && { backgroundColor: c.accentSoft },
+                    ]}
+                  >
+                    <View style={styles.iconContent}>
+                      <FlowIcon name={item.icon} size={19} color={active ? c.accent : c.muted} />
+                    </View>
+                    <Text
+                      size={14}
+                      color={active ? c.accent : c.text}
+                      style={[styles.text, active && { fontWeight: '700' }]}
+                    >
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+          ))}
         </View>
-        <Text style={styles.text}>{t('nav_love')}</Text>
-      </TouchableOpacity>
+      </ScrollView>
 
-      <Animated.View style={{ height: animatedHeight, opacity: animatedOpacity, overflow: 'hidden' }}>
-        <View
-          onLayout={(event) => {
-            contentHeight.current = event.nativeEvent.layout.height;
-          }}
-          style={{ position: 'absolute', width: '100%' }}
+      <View style={[styles.footer, { borderTopColor: c.line }]}>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          onPress={handleOpenSettings}
+          style={styles.footerMainBtn}
         >
-          {allList.map((list) => {
-            const isFixed = list.id === LIST_IDS.DEFAULT || list.id === LIST_IDS.LOVE;
-            const userLists = allList.filter(l => l.id !== LIST_IDS.DEFAULT && l.id !== LIST_IDS.LOVE);
-            const userListIndex = userLists.findIndex(l => l.id === list.id);
-            const isFirst = userListIndex === 0;
-            const isLast = userListIndex === userLists.length - 1;
-
-            return (
-              <View key={list.id} style={styles.subMenuItemContainer}>
-                <TouchableOpacity
-                  style={styles.subMenuItem}
-                  onPress={() => handleSelect(list.id)}
-                >
-                  <Text size={14} color={theme['c-font-label']} numberOfLines={1}>
-                    {list.name}
-                  </Text>
-                </TouchableOpacity>
-
-                {!isFixed && (
-                  <View style={styles.subMenuControls}>
-                    <TouchableOpacity
-                      style={[styles.moveBtn, isFirst && styles.moveBtnDisabled]}
-                      onPress={() => handleMoveUp(list.id)}
-                      disabled={isFirst}
-                    >
-                      <Text size={16} color={isFirst ? theme['c-font-label'] : theme['c-font']} style={{ fontWeight: 'bold' }}>
-                        ↑
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.moveBtn, isLast && styles.moveBtnDisabled]}
-                      onPress={() => handleMoveDown(list.id)}
-                      disabled={isLast}
-                    >
-                      <Text size={16} color={isLast ? theme['c-font-label'] : theme['c-font']} style={{ fontWeight: 'bold' }}>
-                        ↓
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
-            );
-          })}
-        </View>
-      </Animated.View>
+          <Icon name="setting" rawSize={19} color={c.text} />
+          <Text size={14} color={c.text} style={{ fontWeight: '600' }}>
+            软件设置
+          </Text>
+        </TouchableOpacity>
+        {global.lx.isCarMode && showBackBtn ? (
+          <TouchableOpacity style={styles.footerIconBtn} onPress={() => backHome()}>
+            <Icon name="home" rawSize={20} color={c.muted} />
+          </TouchableOpacity>
+        ) : null}
+        {global.lx.isCarMode && showExitBtn ? (
+          <TouchableOpacity style={styles.footerIconBtn} onPress={handleExit}>
+            <Icon name="exit2" rawSize={20} color={c.muted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
-  );
-};
+  )
+})
+
 const styles = createStyle({
   container: {
     flex: 1,
   },
-  header: {
-    paddingTop: 40,
-    paddingBottom: 50,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+  headerWrap: {
+    paddingBottom: 20,
+    paddingHorizontal: 20,
   },
-  headerText: {
-    textAlign: 'center',
-    marginLeft: 16,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   menus: {
     flex: 1,
   },
-  subMenuItem: {
-    paddingVertical: 12,
-    paddingLeft: 55,
-    paddingRight: 10,
-    flex: 1,
-  },
-  subMenuItemContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  subMenuControls: {
-    flexDirection: 'row',
-    paddingRight: 10,
-  },
-  moveBtn: {
-    padding: 6,
-  },
-  moveBtnDisabled: {
-    opacity: 0.3,
-  },
-  collapsibleMenuItemText: {
-    flex: 1,
-    paddingLeft: 20,
-  },
   list: {
-    paddingTop: 10,
-    paddingBottom: 10,
+    paddingVertical: 10,
+  },
+  groupDivider: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 0.5,
+  },
+  groupTitle: {
+    paddingHorizontal: 22,
+    paddingVertical: 6,
+    fontWeight: '600',
   },
   menuItem: {
     flexDirection: 'row',
-    paddingTop: 13,
-    paddingBottom: 13,
-    paddingLeft: 25,
-    paddingRight: 25,
+    paddingVertical: 12,
+    paddingHorizontal: 22,
+    marginHorizontal: 10,
+    borderRadius: 12,
     alignItems: 'center',
   },
   iconContent: {
@@ -195,159 +217,24 @@ const styles = createStyle({
     alignItems: 'center',
   },
   text: {
-    paddingLeft: 20,
+    paddingLeft: 14,
   },
   footer: {
-    paddingVertical: 5,
-    paddingHorizontal: 15,
+    borderTopWidth: 0.5,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
     flexDirection: 'row',
-    justifyContent: 'flex-end',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  footerBtn: {
-    padding: 10,
+  footerMainBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
   },
-})
-
-const Header = () => {
-  const theme = useTheme()
-  const statusBarHeight = useStatusbarHeight()
-  return (
-    <View
-      style={{
-        paddingTop: statusBarHeight,
-        backgroundColor: theme['c-primary-light-700-alpha-500'],
-      }}
-    >
-      <View style={styles.header}>
-        <Icon name="logo" color={theme['c-primary-dark-100-alpha-300']} size={28} />
-        <Text style={styles.headerText} size={28} color={theme['c-primary-dark-100-alpha-300']}>
-          LX Flow Music
-        </Text>
-      </View>
-    </View>
-  )
-}
-
-type IdType = InitState['navActiveId'] | 'nav_exit' | 'back_home'
-
-const renderIcon = (icon: string, size: number, color: string) => {
-  if (icon.startsWith('svg:')) {
-    return <SvgIcon name={icon.slice(4)} size={size} color={color} />
-  }
-  return <Icon name={icon} size={size} color={color} />
-}
-
-const MenuItem = ({
-  id,
-  icon,
-  onPress,
-}: {
-  id: IdType
-  icon: string
-  onPress: (id: IdType) => void
-}) => {
-  const t = useI18n()
-  const activeId = useNavActiveId()
-  const theme = useTheme()
-
-  return activeId == id ? (
-    <View style={{ ...styles.menuItem, backgroundColor: theme['c-primary-background-hover'] }}>
-      <View style={styles.iconContent}>
-        {renderIcon(icon, 20, theme['c-primary-font-active'])}
-      </View>
-      <Text style={styles.text} color={theme['c-primary-font']}>
-        {t(id)}
-      </Text>
-    </View>
-  ) : (
-    <TouchableOpacity
-      style={styles.menuItem}
-      onPress={() => {
-        onPress(id)
-      }}
-    >
-      <View style={styles.iconContent}>
-        {renderIcon(icon, 20, theme['c-font-label'])}
-      </View>
-      <Text style={styles.text}>{t(id)}</Text>
-    </TouchableOpacity>
-  )
-}
-
-export default memo(() => {
-  const theme = useTheme()
-  const showBackBtn = useSettingValue('common.showBackBtn')
-  const showExitBtn = useSettingValue('common.showExitBtn')
-  const navStatus = useSettingValue('common.navStatus');
-  const navOrder = useSettingValue('common.navOrder');
-  const isShowMyListSubMenu = useSettingValue('list.isShowMyListSubMenu');
-
-  const handlePress = (id: IdType) => {
-    switch (id) {
-      case 'nav_exit':
-        void confirmDialog({
-          message: global.i18n.t('exit_app_tip'),
-          confirmButtonText: global.i18n.t('list_remove_tip_button'),
-        }).then((isExit) => {
-          if (!isExit) return
-          exitApp('Exit Btn')
-        })
-        return
-      case 'back_home':
-        backHome()
-        return
-    }
-    global.app_event.changeMenuVisible(false)
-    setNavActiveId(id as any)
-  }
-
-  const handleDownloadPress = () => {
-    global.app_event.changeMenuVisible(false);
-    navigations.pushDownloadManagerScreen(commonState.componentIds[commonState.componentIds.length - 1]?.id!);
-  };
-  const handleHistoryPress = () => {
-    global.app_event.changeMenuVisible(false);
-    setNavActiveId('nav_play_history');
-  };
-  const filteredNavMenus = useMemo(() => {
-    if (!navOrder) return NAV_MENUS.filter(
-      menu => menu.id !== 'nav_play_history' && (menu.id === 'nav_setting' || (navStatus[menu.id] ?? true))
-    );
-
-    return navOrder
-      .filter(id => id !== 'nav_play_history')
-      .map(id => NAV_MENUS.find(menu => menu.id === id))
-      .filter((menu): menu is typeof NAV_MENUS[number] => menu !== undefined && (menu.id === 'nav_setting' || (navStatus[menu.id] ?? true)));
-  }, [navStatus, navOrder]);
-
-  return (
-    <View style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}>
-      <Header />
-      <ScrollView style={styles.menus}>
-        <View style={styles.list}>
-          {filteredNavMenus.map((menu) => {
-            if (menu.id === 'nav_love') {
-              return isShowMyListSubMenu
-                ? <CollapsibleMyListItem key={menu.id} />
-                : <MenuItem key={menu.id} id={menu.id} icon={menu.icon} onPress={handlePress} />;
-            }
-            return <MenuItem key={menu.id} id={menu.id} icon={menu.icon} onPress={handlePress} />;
-          })}
-        </View>
-      </ScrollView>
-
-      <View style={styles.footer}>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel={global.i18n.t('nav_play_history')} style={styles.footerBtn} onPress={handleHistoryPress}>
-          <Icon name="music_time" size={25} color={theme['c-font-label']} />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.footerBtn} onPress={handleDownloadPress}>
-          <Icon name="download-2" size={22} color={theme['c-font-label']} />
-        </TouchableOpacity>
-      </View>
-
-      {global.lx.isCarMode && showBackBtn ? <MenuItem id="back_home" icon="home" onPress={handlePress} /> : null}
-      {global.lx.isCarMode && showExitBtn ? <MenuItem id="nav_exit" icon="exit2" onPress={handlePress} /> : null}
-    </View>
-  )
+  footerIconBtn: {
+    padding: 8,
+  },
 })
