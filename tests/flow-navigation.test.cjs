@@ -6,11 +6,12 @@ const { loadModules } = require('./helpers.cjs')
 const { FLOW_TABS, primaryTab } = loadModules()('src/config/flowUi.ts')
 const { collectLocalMusic } = loadModules()('src/config/flowLibrary.ts')
 
-test('three primary tabs retain their order and secondary pages return to their section', () => {
-  assert.equal(FLOW_TABS.map(tab => tab.label).join('/'), '发现/乐库/我的')
+test('four primary tabs retain their order and secondary pages return to their section', () => {
+  assert.equal(FLOW_TABS.map(tab => tab.label).join('/'), '发现/漫游/乐库/我的')
   assert.equal(FLOW_TABS.some(tab => tab.id === 'nav_search'), false)
   assert.equal(FLOW_TABS.some(tab => tab.id === 'nav_local'), false)
   for (const tab of FLOW_TABS) assert.equal(primaryTab(tab.id), tab.id)
+  assert.equal(primaryTab('nav_roam'), 'nav_roam')
   assert.equal(primaryTab('nav_search'), 'nav_home')
   assert.equal(primaryTab('nav_song_recognizer'), 'nav_home')
   for (const id of ['nav_top', 'nav_songlist', 'nav_daily_rec', 'nav_webdav', 'nav_onedrive']) assert.equal(primaryTab(id), 'nav_online')
@@ -21,7 +22,7 @@ test('Mine uses immersive full-bleed profile backdrop, customizable avatar/bg, a
   const mobileRoot = path.resolve(__dirname, '..')
   const headerSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Vertical/Header.tsx'), 'utf8')
   assert.doesNotMatch(headerSrc, /id === 'nav_home'[^\n]*nav_listening/)
-  assert.match(headerSrc, /if \(id === 'nav_mine'\)/)
+  assert.match(headerSrc, /if \(id === 'nav_mine' \|\| id === 'nav_roam'\)/)
   const mineSrc = fs.readFileSync(path.join(mobileRoot, 'src/screens/Home/Views/FlowHub/Mine.tsx'), 'utf8')
   assert.match(mineSrc, /MineBackdrop/)
   assert.match(mineSrc, /ProfileEditModal/)

@@ -7,7 +7,7 @@ type PrimaryNavId = ReturnType<typeof primaryTab>
 const navOriginByTarget = new Map<string, PrimaryNavId>()
 
 const isPrimaryNavId = (id: string): id is PrimaryNavId =>
-  id === 'nav_home' || id === 'nav_online' || id === 'nav_mine'
+  id === 'nav_home' || id === 'nav_roam' || id === 'nav_online' || id === 'nav_mine'
 
 export const recordNavOrigin = (fromId: string | null | undefined, toId: string) => {
   if (!toId) return

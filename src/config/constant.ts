@@ -111,6 +111,7 @@ export const APP_PROVIDER_NAME = `${NativeModules.FlowDrive.packageName}.provide
 
 export const NAV_MENUS = [
   { id: 'nav_home', icon: 'home' },
+  { id: 'nav_roam', icon: 'svg:roam' },
   { id: 'nav_local', icon: 'sd-card' },
   { id: 'nav_online', icon: 'svg:album-disc' },
   { id: 'nav_mine', icon: 'svg:artist' },

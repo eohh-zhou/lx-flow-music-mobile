@@ -174,6 +174,17 @@ export const clearBlockedRecommendations = async () => {
   notify()
 }
 
+export const blockRecommendationSignature = (signature: string, name: string, singer: string) => {
+  if (!signature) return
+  state.blocked[signature] = {
+    name,
+    singer,
+    blockedAt: Date.now(),
+  }
+  void saveData(BLOCKED_KEY, state.blocked).catch(() => {})
+  notify()
+}
+
 export const clearRecommendationCache = async () => {
   state.lx = null
   state.ai = null

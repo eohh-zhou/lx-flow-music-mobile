@@ -10,7 +10,7 @@ import settingState from '@/store/setting/state'
 import commonActions from '@/store/common/action'
 import commonState, { type InitState as CommonStateType } from '@/store/common/state'
 
-import { storageDataPrefix } from '@/config/constant'
+import { type COMPONENT_IDS, storageDataPrefix } from '@/config/constant'
 import { saveData } from '@/plugins/storage'
 import { throttle } from '@/utils/common'
 import {
@@ -78,8 +78,8 @@ export const setStatusbarHeight = (size: number) => {
   commonActions.setStatusbarHeight(size)
 }
 
-export const setComponentId = (name: keyof CommonStateType['componentIds'], id: string) => {
-  commonActions.setComponentId(name as any, id)
+export const setComponentId = (name: COMPONENT_IDS | string, id: string) => {
+  commonActions.setComponentId(name as COMPONENT_IDS, id)
 }
 export const removeComponentId = (name: string) => {
   commonActions.removeComponentId(name)

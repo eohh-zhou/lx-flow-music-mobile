@@ -7,7 +7,7 @@ import Horizontal from './Horizontal'
 import LandscapeImmersion from './LandscapeImmersion'
 import PageContent from '@/components/PageContent'
 import StatusBar from '@/components/common/StatusBar'
-import { setComponentId } from '@/core/common'
+import { removeComponentId, setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import { useIsLandscapeImmersion } from '@/store/common/hook'
 
@@ -17,7 +17,10 @@ export default ({ componentId }: { componentId: string }) => {
 
   useEffect(() => {
     setComponentId(COMPONENT_IDS.playDetail, componentId)
-  }, [])
+    return () => {
+      removeComponentId(componentId)
+    }
+  }, [componentId])
 
   if (isLandscapeImmersion) {
     return <LandscapeImmersion componentId={componentId} />

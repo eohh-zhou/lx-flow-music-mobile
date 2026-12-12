@@ -10,7 +10,7 @@ import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
 import { COMPONENT_IDS } from '@/config/constant'
-import { setComponentId } from '@/core/common'
+import { removeComponentId, setComponentId } from '@/core/common'
 import PageContent from '@/components/PageContent'
 import playerState from '@/store/player/state'
 import { scaleSizeH } from '@/utils/pixelRatio'
@@ -19,6 +19,7 @@ import settingState from '@/store/setting/state'
 import userState from '@/store/user/state'
 import CommentInput, { type CommentInputType, type ReplyInfo } from './components/CommentInput'
 import { sendComment, replyComment, deleteComment, type Comment } from './utils'
+import musicSdk from '@/utils/musicSdk'
 
 type ActiveId = 'hot' | 'new'
 
@@ -117,11 +118,11 @@ const getMusicInfo = (musicInfo: LX.Player.PlayMusic | null) => {
   if (!musicInfo) return null
   return 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
 }
-export default memo(({ componentId }: { componentId: string }) => {
+export default memo(({ componentId, musicInfo: initialMusicInfo }: { componentId: string; musicInfo?: LX.Music.MusicInfo }) => {
   const pagerViewRef = useRef<PagerView>(null)
   const [activeId, setActiveId] = useState<ActiveId>('hot')
   const [musicInfo, setMusicInfo] = useState<LX.Music.MusicInfo | null>(
-    getMusicInfo(playerState.playMusicInfo.musicInfo)
+    () => initialMusicInfo ?? getMusicInfo(playerState.playMusicInfo.musicInfo)
   )
   const t = useI18n()
   const theme = useTheme()
@@ -142,7 +143,10 @@ export default memo(({ componentId }: { componentId: string }) => {
 
   useEffect(() => {
     setComponentId(COMPONENT_IDS.comment, componentId)
-  }, [])
+    return () => {
+      removeComponentId(componentId)
+    }
+  }, [componentId])
 
   const tabs = useMemo(() => {
     return [
@@ -332,19 +336,25 @@ export default memo(({ componentId }: { componentId: string }) => {
     commentActions,
   ])
 
+  const supportsComment = Boolean(
+    musicInfo &&
+    musicInfo.source !== 'local' &&
+    (musicSdk as Record<string, any>)[musicInfo.source]?.comment
+  )
+
   return (
     <PageContent>
-      {musicInfo == null ? null : (
-        <>
-          <Header musicInfo={musicInfo} />
-          {musicInfo.source == 'local' ? (
-            <View style={{ ...styles.container, alignItems: 'center', justifyContent: 'center' }}>
-              <Text>{t('comment_not support')}</Text>
-            </View>
-          ) : (
-            commentComponent
-          )}
-        </>
+      <Header componentId={componentId} musicInfo={musicInfo} />
+      {musicInfo == null ? (
+        <View style={{ ...styles.container, alignItems: 'center', justifyContent: 'center' }}>
+          <Text color={theme['c-font-label']}>暂无可查看评论的歌曲</Text>
+        </View>
+      ) : !supportsComment ? (
+        <View style={{ ...styles.container, alignItems: 'center', justifyContent: 'center' }}>
+          <Text color={theme['c-font-label']}>{t('comment_not support')}</Text>
+        </View>
+      ) : (
+        commentComponent
       )}
     </PageContent>
   )

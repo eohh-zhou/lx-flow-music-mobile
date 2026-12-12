@@ -1,5 +1,9 @@
+import { useEffect } from 'react'
 import { View, TouchableOpacity, StyleSheet, StatusBar as RNStatusBar } from 'react-native'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
+import commonState from '@/store/common/state'
+import { COMPONENT_IDS } from '@/config/constant'
+import { getStatusBarStyle, setScreenStatusBarStyle } from '@/navigation/utils'
 import { useI18n } from '@/lang'
 import { Icon } from '@/components/common/Icon'
 import FlowIcon from '@/components/common/FlowIcon'
@@ -12,6 +16,7 @@ import { useFlowColors } from '@/theme/flow'
 import { primaryTab } from '@/config/flowUi'
 
 const titleOverrides: Record<string, string> = {
+  nav_roam: '漫游',
   nav_online: '乐库',
   nav_local: '本地与下载',
   nav_love: '我的歌单',
@@ -29,7 +34,14 @@ export default () => {
   const t = useI18n()
   const secondary = primaryTab(id) !== id
   const title = titleOverrides[id] ?? t(id as any)
-  if (id === 'nav_mine') {
+
+  useEffect(() => {
+    if (id === 'nav_mine') return
+    const homeId = commonState.componentIds.find((item) => item.name === COMPONENT_IDS.home)?.id
+    setScreenStatusBarStyle(homeId, id === 'nav_roam' ? 'light' : getStatusBarStyle(c.dark))
+  }, [id, c.dark])
+
+  if (id === 'nav_mine' || id === 'nav_roam') {
     return <RNStatusBar backgroundColor="rgba(0,0,0,0)" barStyle="light-content" translucent={true} />
   }
   return <View style={{ paddingTop: top }}>

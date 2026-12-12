@@ -4,6 +4,22 @@ import themeState from '@/store/theme/state'
 
 export const getStatusBarStyle = (isDark: boolean) => (isDark ? 'light' : 'dark')
 
+export const setScreenStatusBarStyle = (componentId: string | undefined, style: 'light' | 'dark') => {
+  if (!componentId) return
+  try {
+    Navigation.mergeOptions(componentId, {
+      statusBar: {
+        style,
+        drawBehind: true,
+        visible: true,
+        backgroundColor: 'transparent',
+      },
+    })
+  } catch {
+    // ignore if screen is no longer mounted
+  }
+}
+
 export const dismissOverlay = async (compId: string) => Navigation.dismissOverlay(compId)
 
 export const pop = async (compId: string) => Navigation.pop(compId)

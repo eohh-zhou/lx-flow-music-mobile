@@ -240,6 +240,70 @@ const GridMoreIcon = ({ size, color }: { size: number; color: string }) => (
   </Svg>
 )
 
+const RoamIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M4.2 6.4a10.6 10.6 0 0 0 0 11.2M19.8 6.4a10.6 10.6 0 0 1 0 11.2"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+    <Path
+      d="M7.5 9.1a6.4 6.4 0 0 0 0 5.8M16.5 9.1a6.4 6.4 0 0 1 0 5.8"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+    <Path d="M10.4 8.8l4.8 3.2-4.8 3.2V8.8z" fill={color} />
+  </Svg>
+)
+
+const HeartFillIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M12 20.6l-1.35-1.23C5.8 14.98 2.6 12.08 2.6 8.54 2.6 5.64 4.88 3.4 7.75 3.4c1.64 0 3.22.77 4.25 1.98C13.03 4.17 14.61 3.4 16.25 3.4c2.87 0 5.15 2.24 5.15 5.14 0 3.54-3.2 6.44-8.05 10.84L12 20.6z"
+      fill={color}
+    />
+  </Svg>
+)
+
+const HeartOutlineIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M12 20.2l-1.25-1.14C6.1 14.84 3 12.02 3 8.6 3 5.85 5.15 3.7 7.9 3.7c1.56 0 3.06.73 4.1 1.88 1.04-1.15 2.54-1.88 4.1-1.88 2.75 0 4.9 2.15 4.9 4.9 0 3.42-3.1 6.24-7.75 10.46L12 20.2z"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+  </Svg>
+)
+
+const DislikeIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="8.8" stroke={color} strokeWidth="1.7" />
+    <Line x1="6.8" y1="6.8" x2="17.2" y2="17.2" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+  </Svg>
+)
+
+const RefreshIcon = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M20 4v4.5h-4.5"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+)
+
 export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }: SvgIconProps) => {
   const finalSize = rawSize ?? scaleSizeW(size)
 
@@ -285,6 +349,16 @@ export const SvgIcon = memo(({ name, size = 15, rawSize, color = '#000', style }
         return <DressIcon size={finalSize} color={color} />
       case 'grid-more':
         return <GridMoreIcon size={finalSize} color={color} />
+      case 'roam':
+        return <RoamIcon size={finalSize} color={color} />
+      case 'heart-fill':
+        return <HeartFillIcon size={finalSize} color={color} />
+      case 'heart-outline':
+        return <HeartOutlineIcon size={finalSize} color={color} />
+      case 'dislike':
+        return <DislikeIcon size={finalSize} color={color} />
+      case 'refresh':
+        return <RefreshIcon size={finalSize} color={color} />
       default:
         return null
     }

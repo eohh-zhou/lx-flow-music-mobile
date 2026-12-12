@@ -12,6 +12,7 @@ export default {
     global.state_event.statusbarHeightUpdated(size)
   },
   setComponentId(name: COMPONENT_IDS, id: string) {
+    if (state.componentIds.some(item => item.id === id)) return
     state.componentIds.push({ name, id })
     global.state_event.componentIdsUpdated([...state.componentIds])
   },

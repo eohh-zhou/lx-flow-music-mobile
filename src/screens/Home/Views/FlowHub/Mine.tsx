@@ -16,6 +16,8 @@ import { getListeningStats, initListeningStats, onListeningStats } from '@/core/
 import { useUserProfile } from '@/core/userProfile'
 import { getCachedAccountPlaylists } from '@/utils/accountPlaylists'
 import commonState from '@/store/common/state'
+import { COMPONENT_IDS } from '@/config/constant'
+import { getStatusBarStyle, setScreenStatusBarStyle } from '@/navigation/utils'
 import { type ListInfoItem } from '@/store/songlist/state'
 import SonglistDetail from '../../../SonglistDetail'
 import ListNameEdit, { type ListNameEditType } from '../Mylist/MyList/ListNameEdit'
@@ -100,14 +102,37 @@ export default () => {
     setAvatarFailed(false)
   }, [customAvatarUri])
 
+  const statusBarStateRef = useRef({ activeNavId, selectedPlaylist, searchVisible, dark: c.dark })
+  statusBarStateRef.current = { activeNavId, selectedPlaylist, searchVisible, dark: c.dark }
+
+  const applyMineStatusBar = useCallback(() => {
+    const s = statusBarStateRef.current
+    if (s.activeNavId !== 'nav_mine' || commonState.componentIds.length > 1) return
+    const homeId = commonState.componentIds.find((item) => item.name === COMPONENT_IDS.home)?.id
+    const nativeStyle = (s.selectedPlaylist || s.searchVisible) ? getStatusBarStyle(s.dark) : 'light'
+    setScreenStatusBarStyle(homeId, nativeStyle)
+    RNStatusBar.setBarStyle(nativeStyle === 'light' ? 'light-content' : 'dark-content', true)
+  }, [])
+
   useEffect(() => {
-    if (activeNavId !== 'nav_mine') return
-    if (selectedPlaylist || searchVisible) {
-      RNStatusBar.setBarStyle(c.dark ? 'light-content' : 'dark-content', true)
-    } else {
-      RNStatusBar.setBarStyle('light-content', true)
+    applyMineStatusBar()
+  }, [activeNavId, selectedPlaylist, searchVisible, c.dark, applyMineStatusBar])
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const handleComponentIdsUpdated = (ids: typeof commonState.componentIds) => {
+      if (ids.length === 1 && statusBarStateRef.current.activeNavId === 'nav_mine') {
+        applyMineStatusBar()
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(applyMineStatusBar, 360)
+      }
     }
-  }, [activeNavId, selectedPlaylist, searchVisible, c.dark])
+    global.state_event.on('componentIdsUpdated', handleComponentIdsUpdated)
+    return () => {
+      if (timer) clearTimeout(timer)
+      global.state_event.off('componentIdsUpdated', handleComponentIdsUpdated)
+    }
+  }, [applyMineStatusBar])
 
   const displayAvatar = (!avatarFailed && customAvatarUri) ? customAvatarUri : fallbackAvatar
   const sheetBg = c.dark ? c.surface : '#FFFFFF'

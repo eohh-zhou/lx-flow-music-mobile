@@ -22,9 +22,11 @@ import SongRecognizer from '../Views/SongRecognizer'
 import Local from '../Views/FlowHub/Local'
 import Online from '../Views/FlowHub/Online'
 import Mine from '../Views/FlowHub/Mine'
+import Roam from '../Views/Roam'
 
 const pages: Record<NAV_ID_Type, ComponentType> = {
   nav_home: Discovery,
+  nav_roam: Roam,
   nav_local: Local,
   nav_online: Online,
   nav_mine: Mine,
@@ -51,7 +53,7 @@ export default () => {
   // Keep the primary pages mounted so tab switches retain queries and list position.
   // Secondary pages unmount to release network requests, timers and back handlers.
   const [visited, setVisited] = useState<NAV_ID_Type[]>([])
-  const persistent = ['nav_home', 'nav_online', 'nav_mine', 'nav_search'].includes(id)
+  const persistent = ['nav_home', 'nav_roam', 'nav_online', 'nav_mine', 'nav_search'].includes(id)
   useEffect(() => {
     if (persistent) setVisited((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }, [id, persistent])

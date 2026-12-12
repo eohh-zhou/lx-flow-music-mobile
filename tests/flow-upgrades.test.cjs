@@ -30,7 +30,8 @@ test('accentInk uses perceptual white-text threshold and flow palette exposes se
 
 test('new Flow routes map to expected primary tabs without altering top-level tabs', () => {
   const { FLOW_TABS, primaryTab } = loadModules()('src/config/flowUi.ts')
-  assert.equal(FLOW_TABS.length, 3)
+  assert.equal(FLOW_TABS.length, 4)
+  assert.equal(primaryTab('nav_roam'), 'nav_roam')
   assert.equal(primaryTab('nav_recommendations'), 'nav_online')
   assert.equal(primaryTab('nav_bilibili'), 'nav_online')
   assert.equal(primaryTab('nav_listening'), 'nav_mine')

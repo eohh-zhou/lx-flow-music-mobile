@@ -8,9 +8,13 @@ import { useFlowColors } from '@/theme/flow'
 export default ({ componentId }: { componentId: string }) => {
   const id = useNavActiveId()
   const c = useFlowColors()
-  const showPlayer = id !== 'nav_setting'
+  const showPlayer = id !== 'nav_setting' && id !== 'nav_roam'
   const dockBg =
-    id === 'nav_mine' ? (c.dark ? c.surface : '#FFFFFF') : 'transparent'
+    id === 'nav_roam'
+      ? '#090A0F'
+      : id === 'nav_mine'
+        ? (c.dark ? c.surface : '#FFFFFF')
+        : 'transparent'
 
   return (
     <View style={{ flex: 1 }}>

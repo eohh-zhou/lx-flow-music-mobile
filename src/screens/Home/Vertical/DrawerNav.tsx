@@ -25,6 +25,7 @@ const DRAWER_GROUPS: ReadonlyArray<{ title: string; items: readonly DrawerItem[]
     title: '导航与探索',
     items: [
       { id: 'nav_home', label: '发现', icon: 'home' },
+      { id: 'nav_roam', label: '漫游', icon: 'svg:roam' },
       { id: 'nav_online', label: '乐库', icon: 'svg:album-disc' },
       { id: 'nav_mine', label: '我的', icon: 'svg:artist' },
       { id: 'nav_song_recognizer', label: '听歌识曲', icon: 'svg:mic-wave' },

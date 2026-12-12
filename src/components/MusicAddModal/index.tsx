@@ -1,4 +1,4 @@
-import { useRef, useImperativeHandle, forwardRef, useState } from 'react'
+import { useEffect, useRef, useImperativeHandle, forwardRef, useState } from 'react'
 import Modal, {
   type MusicAddModalType as ModalType,
   type MusicAddModalProps as ModalProps,
@@ -14,16 +14,23 @@ export interface MusicAddModalType {
 
 export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, ref) => {
   const musicAddModalRef = useRef<ModalType>(null)
+  const pendingInfoRef = useRef<SelectInfo | null>(null)
   const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (!visible || !pendingInfoRef.current) return
+    const nextInfo = pendingInfoRef.current
+    pendingInfoRef.current = null
+    musicAddModalRef.current?.show(nextInfo)
+  }, [visible])
 
   useImperativeHandle(ref, () => ({
     show(listInfo) {
-      if (visible) musicAddModalRef.current?.show(listInfo)
-      else {
+      if (visible && musicAddModalRef.current) {
+        musicAddModalRef.current.show(listInfo)
+      } else {
+        pendingInfoRef.current = listInfo
         setVisible(true)
-        requestAnimationFrame(() => {
-          musicAddModalRef.current?.show(listInfo)
-        })
       }
     },
   }))

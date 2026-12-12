@@ -87,8 +87,15 @@ export default ({
       .finally(updateStatus)
   }
 
+  const activeReqIdRef = useRef(0)
+
   const handleShowComment = (musicInfo: LX.Music.MusicInfoOnline) => {
-    if (!musicInfo.id || !music[musicInfo.source].comment) return
+    if (!musicInfo.id || !(music as Record<string, any>)[musicInfo.source]?.comment) {
+      listRef.current?.setList([])
+      listRef.current?.setStatus('end')
+      return
+    }
+    const reqId = ++activeReqIdRef.current
     listInfo.current.page = 1
     listInfo.current.total = 0
     listInfo.current.maxPage = 1
@@ -97,21 +104,32 @@ export default ({
     listInfo.current.isLoadError = false
     listRef.current?.setList([])
     listRef.current?.setStatus('loading')
-    void handleGetComment(musicInfo, 1).then(({ comments, maxPage, total }) => {
-      listInfo.current.total = total
-      listInfo.current.maxPage = maxPage
-      onUpdateTotal(total)
-      let isEnd = maxPage === 1
-      if (listInfo.current.isEnd != isEnd) listInfo.current.isEnd = isEnd
-      setTimeout(() => {
-        listRef.current?.setList(filterList(comments))
-        setTimeout(updateStatus, 300)
-      }, 300)
-    })
+    void handleGetComment(musicInfo, 1)
+      .then(({ comments, maxPage, total }) => {
+        if (reqId !== activeReqIdRef.current) return
+        listInfo.current.total = total
+        listInfo.current.maxPage = maxPage
+        onUpdateTotal(total)
+        let isEnd = maxPage <= 1
+        if (listInfo.current.isEnd != isEnd) listInfo.current.isEnd = isEnd
+        setTimeout(() => {
+          if (reqId !== activeReqIdRef.current) return
+          listRef.current?.setList(filterList(comments))
+          setTimeout(() => {
+            if (reqId === activeReqIdRef.current) updateStatus()
+          }, 150)
+        }, 150)
+      })
+      .catch(() => {
+        if (reqId === activeReqIdRef.current) updateStatus()
+      })
   }
 
   useEffect(() => {
     handleShowComment(musicInfo)
+    return () => {
+      activeReqIdRef.current += 1
+    }
   }, [musicInfo.id])
 
   // Force refresh when refreshKey changes (after send/delete)

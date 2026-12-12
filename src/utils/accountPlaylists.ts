@@ -456,6 +456,103 @@ export const fetchQQDailyRecommend = async (
 }
 
 /**
+ * Fetch personalized QQ Music "猜你喜欢" dynamic radio stream (radioId=99),
+ * matching desktop's getRadarTracks(99) protocol.
+ */
+export const fetchQQGuessYouLike = async (
+  cookie: string,
+  targetCount = 15
+): Promise<ReturnType<typeof mapQQRawSongToOldInfo>[]> => {
+  const trimmed = (cookie || '').trim()
+  if (!trimmed) return []
+  const uin = getQQUinFromCookie(trimmed)
+  const euin = parseCookieString(trimmed).get('euin') || ''
+  if (uin === '0' && !euin) return []
+
+  const songMap = new Map<string, ReturnType<typeof mapQQRawSongToOldInfo>>()
+  for (let batch = 0; batch < 3 && songMap.size < targetCount; batch++) {
+    try {
+      const data = await requestQQMusicu(
+        {
+          module: 'music.radioProxy.MbTrackRadioSvr',
+          method: 'get_radio_track',
+          param: {},
+        },
+        trimmed
+      )
+      const rawTracks =
+        [data.tracks, data.track, data.songList, data.vec_song].find((v) => Array.isArray(v)) ?? []
+      const mapped = rawTracks
+        .map((item: any) => mapQQRawSongToOldInfo(item?.Track ?? item))
+        .filter((item: ReturnType<typeof mapQQRawSongToOldInfo>) => Boolean(item.songmid))
+      if (!mapped.length) break
+      for (const song of mapped) {
+        if (!songMap.has(song.songmid)) songMap.set(song.songmid, song)
+      }
+    } catch {
+      break
+    }
+  }
+  return Array.from(songMap.values()).slice(0, targetCount)
+}
+
+/**
+ * Fetch NetEase Cloud Music Personal FM stream via weapi/v1/radio/get.
+ */
+export const fetchWyPersonalFm = async (
+  cookie: string,
+  rounds = 2
+): Promise<Array<Record<string, any>>> => {
+  const trimmed = (cookie || '').trim()
+  if (!trimmed) return []
+  const csrfToken = (trimmed.match(/_csrf=([^;\s]+)/) || [])[1] || ''
+  const rawSongs: any[] = []
+  const seenIds = new Set<string>()
+
+  for (let i = 0; i < rounds; i++) {
+    try {
+      const req = httpFetch(`https://music.163.com/weapi/v1/radio/get?csrf_token=${csrfToken}`, {
+        method: 'post',
+        credentials: 'omit',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Origin: 'https://music.163.com',
+          Referer: 'https://music.163.com/',
+          cookie: trimmed,
+        },
+        form: weapi({ csrf_token: csrfToken }),
+      })
+      const { statusCode, body } = await req.promise
+      const parsed = typeof body === 'string' ? JSON.parse(body) : body
+      if (statusCode !== 200 || Number(parsed?.code) !== 200 || !Array.isArray(parsed?.data)) break
+      for (const item of parsed.data) {
+        const id = String(item?.id ?? '')
+        if (!id || seenIds.has(id)) continue
+        seenIds.add(id)
+        // Normalize personal_fm shape (artists/album) to musicDetail filterList shape (ar/al)
+        rawSongs.push({
+          ...item,
+          ar: item.ar ?? item.artists ?? [],
+          al: item.al ?? item.album ?? {},
+          dt: item.dt ?? item.duration ?? 0,
+        })
+      }
+    } catch {
+      break
+    }
+  }
+
+  if (!rawSongs.length) return []
+  try {
+    const filtered = await wyMusicDetailApi.filterList({ songs: rawSongs, privileges: [] })
+    return Array.isArray(filtered) ? filtered : []
+  } catch {
+    return []
+  }
+}
+
+/**
  * Lightweight lookup for a QQ playlist's first track album cover (fetches only top 3 tracks).
  */
 export const fetchQQPlaylistFirstTrackCover = async (

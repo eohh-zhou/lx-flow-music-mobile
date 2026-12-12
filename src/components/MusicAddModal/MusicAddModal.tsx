@@ -10,7 +10,8 @@ import { addListMusics, moveListMusics } from '@/core/list'
 import settingState from '@/store/setting/state'
 import {useTheme} from "@/store/theme/hook"
 import {getPlaylistType, savePlaylistType} from "@/utils/data"
-import {Text, View} from "react-native"
+import { View } from 'react-native'
+import Text from '@/components/common/Text'
 import {addWyLikedSong, removeWyLikedSong, updateWySubscribedPlaylistTrackCount} from "@/store/user/action.ts";
 import {clearListDetailCache} from "@/core/songlist.ts";
 import {useWySubscribedPlaylists} from "@/store/user/hook.ts";

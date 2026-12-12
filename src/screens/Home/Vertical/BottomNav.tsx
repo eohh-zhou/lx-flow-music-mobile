@@ -12,11 +12,18 @@ export default () => {
   const colors = useFlowColors()
   const { keyboardShown } = useKeyboard()
   if (keyboardShown) return null
-  const barBg = colors.dark ? colors.surface : '#FFFFFF'
+  const isRoam = active === 'nav_roam'
+  const barBg = isRoam ? '#090A0F' : (colors.dark ? colors.surface : '#FFFFFF')
+  const topBorder = isRoam ? 'rgba(255,255,255,0.08)' : colors.line
   return (
-    <View style={[styles.bar, { backgroundColor: barBg, borderTopColor: colors.line }]}>
+    <View style={[styles.bar, { backgroundColor: barBg, borderTopColor: topBorder }]}>
       {FLOW_TABS.map((tab) => {
         const selected = active === tab.id
+        const activeColor = isRoam ? '#FF5C82' : colors.accent
+        const inactiveColor = isRoam ? 'rgba(255,255,255,0.58)' : colors.muted
+        const pillBg = selected
+          ? (isRoam ? 'rgba(255,92,130,0.18)' : colors.tint)
+          : 'transparent'
         return (
           <TouchableOpacity
             key={tab.id}
@@ -27,12 +34,12 @@ export default () => {
             onPress={() => setNavActiveId(tab.id)}
             style={styles.tab}
           >
-            <View style={[styles.icon, { backgroundColor: selected ? colors.tint : 'transparent' }]}>
-              <FlowIcon name={tab.icon} size={21} color={selected ? colors.accent : colors.muted} />
+            <View style={[styles.icon, { backgroundColor: pillBg }]}>
+              <FlowIcon name={tab.icon} size={21} color={selected ? activeColor : inactiveColor} />
             </View>
             <Text
               size={11}
-              color={selected ? colors.accent : colors.muted}
+              color={selected ? activeColor : inactiveColor}
               style={{ fontWeight: selected ? '700' : '500' }}
             >
               {tab.label}

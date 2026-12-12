@@ -272,45 +272,14 @@ export function pushSonglistDetailScreen(componentId: string, info: ListInfoItem
     })
   })
 }
-export function pushCommentScreen(componentId: string) {
-  /*
-    Navigation.setDefaultOptions({
-      topBar: {
-        background: {
-          color: '#039893',
-        },
-        title: {
-          color: 'white',
-        },
-        backButton: {
-          title: '', // Remove previous screen name from back button
-          color: 'white',
-        },
-        buttonColor: 'white',
-      },
-      statusBar: {
-        style: 'light',
-      },
-      layout: {
-        orientation: ['portrait'],
-      },
-      bottomTabs: {
-        titleDisplayMode: 'alwaysShow',
-      },
-      bottomTab: {
-        textColor: 'gray',
-        selectedTextColor: 'black',
-        iconColor: 'gray',
-        selectedIconColor: 'black',
-      },
-    })
-  */
+export function pushCommentScreen(componentId: string, musicInfo?: LX.Music.MusicInfo) {
   requestAnimationFrame(() => {
     const theme = themeState.theme
 
     void Navigation.push(componentId, {
       component: {
         name: COMMENT_SCREEN,
+        passProps: musicInfo ? { musicInfo } : undefined,
         options: {
           topBar: {
             visible: false,
