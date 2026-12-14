@@ -148,7 +148,7 @@ export default memo(() => {
         <View style={{ opacity: isEnableWebdav ? 1 : 0.5 }}>
           <CheckBoxItem
             check={isSyncLists}
-            label="自动同步歌单"
+            label="自动叠加同步歌单与听歌档案"
             onChange={handleEnableListSync}
             disabled={!isEnableWebdav}
           />
@@ -199,7 +199,7 @@ export default memo(() => {
               {isTesting ? '测试中...' : '测试连接'}
             </Button>
             <Button onPress={handleSyncNow} disabled={!isEnableWebdav || isSyncing}>
-              {isSyncing ? '同步中...' : '立即同步歌单'}
+              {isSyncing ? '合并同步中...' : '立即双向合并同步'}
             </Button>
           </View>
 
@@ -214,15 +214,15 @@ export default memo(() => {
 
           <View style={styles.btnRow}>
             <Button onPress={handleUploadLists} disabled={!isEnableWebdav || isUploadingLists}>
-              {isUploadingLists ? '上传中...' : '上传歌单'}
+              {isUploadingLists ? '上传中...' : '覆盖上传歌单'}
             </Button>
             <Button onPress={handleDownloadLists} disabled={!isEnableWebdav || isDownloadingLists}>
-              {isDownloadingLists ? '下载中...' : '下载歌单'}
+              {isDownloadingLists ? '下载中...' : '覆盖下载歌单'}
             </Button>
           </View>
 
           <Text style={styles.lastSyncText} size={12} color={theme['c-font-label']}>
-            上次歌单同步时间: {lastSyncTimeListsStr}
+            上次同步时间: {lastSyncTimeListsStr}（双向合并将自动叠加两端歌单、歌曲与听歌档案，不互相覆盖）
           </Text>
         </View>
       </SubTitle>

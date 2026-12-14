@@ -1,10 +1,8 @@
 import { useRef, forwardRef, useImperativeHandle } from 'react'
-import { TouchableOpacity, View } from 'react-native'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
 import FlowIcon from '@/components/common/FlowIcon'
+import Text from '@/components/common/Text'
 import { setNavActiveId } from '@/core/common'
-
-// import music from '@/utils/musicSdk'
-// import InsetShadow from 'react-native-inset-shadow'
 import SourceSelector, {
   type SourceSelectorType as _SourceSelectorType,
   type SourceSelectorProps as _SourceSelectorProps,
@@ -59,28 +57,61 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
       []
     )
 
+    const handlePressSearch = () => {
+      const current = searchInputRef.current?.getText() ?? ''
+      if (current) {
+        onSearch(current)
+      } else {
+        searchInputRef.current?.focus()
+      }
+    }
+
     return (
-      <View style={{ ...styles.searchBar, backgroundColor: c.glass, borderColor: c.glassLine, borderWidth: 0.5 }}>
-        <View style={styles.selector}>
-          <SourceSelector ref={sourceSelectorRef} onSourceChange={onSourceChange} center />
-        </View>
-        <SearchInput
-          ref={searchInputRef}
-          onChangeText={onTipSearch}
-          onSubmit={onSearch}
-          onBlur={onHideTipList}
-          onTouchStart={onShowTipList}
-        />
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel="听歌识曲"
-          onPress={() => {
-            searchInputRef.current?.blur()
-            setNavActiveId('nav_song_recognizer')
-          }}
-          style={styles.recognizerBtn}
+      <View style={styles.row}>
+        <View
+          style={[
+            styles.searchBar,
+            {
+              backgroundColor: c.glass,
+              borderColor: c.glassLine,
+              borderWidth: StyleSheet.hairlineWidth,
+            },
+          ]}
         >
-          <FlowIcon name="svg:mic-wave" size={20} color={c.accent} />
+          <View style={styles.selector}>
+            <SourceSelector ref={sourceSelectorRef} onSourceChange={onSourceChange} center />
+          </View>
+          <View style={[styles.divider, { backgroundColor: c.glassLine }]} />
+          <SearchInput
+            ref={searchInputRef}
+            onChangeText={onTipSearch}
+            onSubmit={onSearch}
+            onBlur={onHideTipList}
+            onTouchStart={onShowTipList}
+          />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="听歌识曲"
+            onPress={() => {
+              searchInputRef.current?.blur()
+              setNavActiveId('nav_song_recognizer')
+            }}
+            style={styles.recognizerBtn}
+          >
+            <FlowIcon name="svg:mic-wave" size={19} color={c.accent} />
+          </TouchableOpacity>
+        </View>
+
+        <TouchableOpacity
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="搜索"
+          onPress={handlePressSearch}
+          style={styles.searchBtn}
+        >
+          <Text size={14.5} color={c.text} style={styles.searchBtnText}>
+            搜索
+          </Text>
         </TouchableOpacity>
       </View>
     )
@@ -88,26 +119,45 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
 )
 
 const styles = createStyle({
-  searchBar: {
+  row: {
     flexDirection: 'row',
-    height: 50,
-    flexShrink: 0,
-    marginHorizontal: 22,
-    marginBottom: 10,
-    borderRadius: 18,
     alignItems: 'center',
+    paddingHorizontal: 18,
+    marginBottom: 8,
+    gap: 6,
     zIndex: 2,
-    paddingRight: 10,
-
+  },
+  searchBar: {
+    flex: 1,
+    flexDirection: 'row',
+    height: 46,
+    borderRadius: 23,
+    alignItems: 'center',
+    paddingRight: 4,
   },
   selector: {
-    // width: 86,
+    height: '100%',
+  },
+  divider: {
+    width: StyleSheet.hairlineWidth,
+    height: 18,
+    marginRight: 4,
   },
   recognizerBtn: {
-    width: 42,
+    width: 38,
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  searchBtn: {
+    minWidth: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  searchBtnText: {
+    fontWeight: '600',
   },
 })

@@ -74,7 +74,11 @@ if ($Mode -eq 'emulator') {
       New-Item -ItemType Directory -Force -Path $env:ANDROID_AVD_HOME | Out-Null
       'no' | & $avdManager create avd --force --name $AvdName --package 'system-images;android-35;google_apis;x86_64' --device 'pixel_6' | Out-Null
     }
-    $avdUserIni = Join-Path $env:ANDROID_AVD_HOME "$AvdName.avd\emulator-user.ini"
+    $avdDir = Join-Path $env:ANDROID_AVD_HOME "$AvdName.avd"
+    if (Test-Path $avdDir) {
+      Get-ChildItem $avdDir -Filter '*.lock' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $avdUserIni = Join-Path $avdDir 'emulator-user.ini'
     if (Test-Path (Split-Path $avdUserIni)) {
       $needPin = -not (Test-Path $avdUserIni)
       if (-not $needPin) {

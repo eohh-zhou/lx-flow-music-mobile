@@ -38,11 +38,11 @@ const styles = createStyle({
   },
   menu: {
     position: 'absolute',
-    // borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'lightgray',
-    borderRadius: 2,
+    borderRadius: 12,
+    overflow: 'hidden',
     backgroundColor: 'white',
-    elevation: 3,
+    elevation: 4,
   },
   menuItem: {
     paddingLeft: 10,
@@ -91,7 +91,7 @@ const Menu = ({
 
   const menuItemStyle = useMemo(() => {
     return {
-      width: width ?? menuSize.width ?? menuItemWidth,
+      width: Math.max(width ?? menuSize.width ?? menuItemWidth, scaleSizeW(108)),
       height: height ?? menuSize.height ?? menuItemHeight,
     }
   }, [menuSize, width, height])

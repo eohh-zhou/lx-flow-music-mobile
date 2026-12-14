@@ -26,17 +26,20 @@ export const useSourceListI18n = (list: Sources) => {
   const sourceNameType = useSettingValue('common.sourceNameType')
   const t = useI18n()
   return useMemo(() => {
-    return list.map((s) => ({ label: t(`source_${sourceNameType}_${s}`), action: s }))
+    return list.map((s) => {
+      const label = t(`source_${sourceNameType}_${s}` as any) || String(s)
+      return { label, action: s }
+    })
   }, [list, sourceNameType, t])
 }
 
 const Component = <S extends Sources>(
-  { fontSize = 15, center, onSourceChange }: SourceSelectorProps<S>,
+  { fontSize = 14, center, onSourceChange }: SourceSelectorProps<S>,
   ref: Ref<SourceSelectorType<S>>
 ) => {
   const sourceNameType = useSettingValue('common.sourceNameType')
   const [list, setList] = useState([] as unknown as S)
-  const [source, setSource] = useState<S[number]>('kw')
+  const [source, setSource] = useState<S[number]>('all' as S[number])
   const t = useI18n()
 
   useImperativeHandle(
@@ -59,6 +62,8 @@ const Component = <S extends Sources>(
     setSource(action)
   }
 
+  const currentLabel = t(`source_${sourceNameType}_${source}` as any) || String(source)
+
   return (
     <DorpDownMenu
       menus={sourceList_t}
@@ -68,9 +73,10 @@ const Component = <S extends Sources>(
       activeId={source}
     >
       <View style={styles.sourceMenu}>
-        <Text style={{ textAlign: center ? 'center' : 'left' }} numberOfLines={1} size={fontSize}>
-          {t(`source_${sourceNameType}_${source}`)}
+        <Text style={{ textAlign: center ? 'center' : 'left', fontWeight: '600' }} numberOfLines={1} size={fontSize}>
+          {currentLabel}
         </Text>
+        <Text size={10} style={styles.caret}>▾</Text>
       </View>
     </DorpDownMenu>
   )
@@ -83,11 +89,15 @@ export default forwardRef(Component) as <S extends Sources>(
 const styles = createStyle({
   sourceMenu: {
     height: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
-    // paddingTop: 12,
-    // paddingBottom: 12,
-    paddingLeft: 15,
-    paddingRight: 15,
-    // backgroundColor: '#ccc',
+    paddingLeft: 13,
+    paddingRight: 10,
+    gap: 3,
+  },
+  caret: {
+    opacity: 0.65,
+    marginTop: 1,
   },
 })

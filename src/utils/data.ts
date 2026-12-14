@@ -223,8 +223,35 @@ export const getOpenStoragePath = async () => {
   return openStoragePath
 }
 
+const HIDDEN_UI_SOURCES = new Set<string>(['git'])
+
 export const getSearchSetting = async () => {
-  searchSetting ??= (await getData(searchSettingKey)) ?? { ...DEFAULT_SETTING.search }
+  if (!searchSetting) {
+    const stored = await getData<Partial<(typeof DEFAULT_SETTING)['search']> | null>(searchSettingKey)
+    if (!stored) {
+      searchSetting = { ...DEFAULT_SETTING.search, defaultAllMigrated: true }
+    } else if (!stored.defaultAllMigrated) {
+      // One-time upgrade migration: make Aggregated Search ('all') the default entry
+      // while preserving any future manual source selection by the user.
+      searchSetting = {
+        ...DEFAULT_SETTING.search,
+        ...stored,
+        source: 'all',
+        defaultAllMigrated: true,
+      }
+      saveSearchSettingThrottle()
+    } else {
+      searchSetting = { ...DEFAULT_SETTING.search, ...stored }
+    }
+    if (HIDDEN_UI_SOURCES.has(String(searchSetting.source))) {
+      searchSetting.source = 'all'
+      saveSearchSettingThrottle()
+    }
+    if (HIDDEN_UI_SOURCES.has(String(searchSetting.temp_source))) {
+      searchSetting.temp_source = DEFAULT_SETTING.search.temp_source
+      saveSearchSettingThrottle()
+    }
+  }
   return { ...searchSetting }
 }
 export const saveSearchSetting = async (setting: Partial<(typeof DEFAULT_SETTING)['search']>) => {
@@ -233,9 +260,10 @@ export const saveSearchSetting = async (setting: Partial<(typeof DEFAULT_SETTING
   if (setting.source && searchSetting.source != setting.source) requiredSave = true
   if (setting.type && searchSetting.type != setting.type) requiredSave = true
   if (setting.temp_source && searchSetting.temp_source != setting.temp_source) requiredSave = true
+  if (!searchSetting.defaultAllMigrated) requiredSave = true
 
   if (!requiredSave) return
-  searchSetting = Object.assign(searchSetting, setting)
+  searchSetting = Object.assign(searchSetting, setting, { defaultAllMigrated: true })
   saveSearchSettingThrottle()
 }
 
@@ -251,6 +279,10 @@ export const saveSearchHistory = async (historyList: typeof searchHistoryList) =
 
 export const getSongListSetting = async () => {
   songListSetting ??= (await getData(songListSettingKey)) ?? { ...DEFAULT_SETTING.songList }
+  if (HIDDEN_UI_SOURCES.has(String(songListSetting.source))) {
+    songListSetting = { ...DEFAULT_SETTING.songList }
+    saveSongListSettingThrottle()
+  }
   return { ...songListSetting }
 }
 export const saveSongListSetting = async (
@@ -264,6 +296,10 @@ export const saveSongListSetting = async (
 export const getLeaderboardSetting = async () => {
   leaderboardSetting ??= (await getData(leaderboardSettingKey)) ?? {
     ...DEFAULT_SETTING.leaderboard,
+  }
+  if (HIDDEN_UI_SOURCES.has(String(leaderboardSetting.source))) {
+    leaderboardSetting = { ...DEFAULT_SETTING.leaderboard }
+    saveLeaderboardSettingThrottle()
   }
   return { ...leaderboardSetting }
 }

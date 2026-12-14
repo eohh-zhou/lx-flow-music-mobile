@@ -25,8 +25,8 @@ export interface InitState {
 
 const state: InitState = {
   searchText: '',
-  source: 'wy',
-  sources: [],
+  source: 'all',
+  sources: ['all'],
   listInfos: {
     all: {
       page: 1,
@@ -53,6 +53,5 @@ for (const source of music.sources) {
   }
   state.maxPages[source.id as LX.OnlineSource] = 0
 }
-state.sources.push('all')
 
 export default state

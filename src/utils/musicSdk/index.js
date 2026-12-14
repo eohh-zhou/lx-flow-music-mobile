@@ -30,10 +30,7 @@ const sources = {
       name: '咪咕音乐',
       id: 'mg',
     },
-    {
-      name: 'Gitcode',
-      id: 'git',
-    },
+    // Gitcode 曲库较小且冷门，默认从界面平台列表中隐藏；下方仍保留 git 模块兼容历史收藏歌曲
     {
       name: 'B站音乐',
       id: 'bili',

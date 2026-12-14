@@ -1,55 +1,33 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { TouchableOpacity, View } from 'react-native'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
 import { type InitState } from '@/store/hotSearch/state'
-import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
-import { createStyle } from '@/utils/tools'
-import { useTheme } from '@/store/theme/hook'
+import { toast } from '@/utils/tools'
+import { useFlowColors } from '@/theme/flow'
 import { useI18n } from '@/lang'
 import { clearHistoryList, getSearchHistory, removeHistoryWord } from '@/core/search/search'
 import { Icon } from '@/components/common/Icon'
 
 export type List = NonNullable<InitState['sourceList'][keyof InitState['sourceList']]>
 
-const ListItem = ({
-  keyword,
-  onSearch,
-  onRemove,
-}: {
-  keyword: string
-  onSearch: (keyword: string) => void
-  onRemove: (keyword: string) => void
-}) => {
-  const theme = useTheme()
-  return (
-    <Button
-      style={{ ...styles.button, backgroundColor: theme['c-button-background'] }}
-      onPress={() => {
-        onSearch(keyword)
-      }}
-      onLongPress={() => {
-        onRemove(keyword)
-      }}
-    >
-      <Text color={theme['c-button-font']} size={13}>
-        {keyword}
-      </Text>
-    </Button>
-  )
-}
+const COLLAPSED_LIMIT = 8
 
 interface HistorySearchProps {
   onSearch: (keyword: string) => void
+  onHistoryLoaded?: (list: string[]) => void
 }
 export interface HistorySearchType {
   show: () => void
 }
 
-export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) => {
+export default forwardRef<HistorySearchType, HistorySearchProps>(({ onSearch, onHistoryLoaded }, ref) => {
   const [list, setList] = useState<List>([])
+  const [expanded, setExpanded] = useState(false)
   const isUnmountedRef = useRef(false)
+  const onHistoryLoadedRef = useRef(onHistoryLoaded)
+  onHistoryLoadedRef.current = onHistoryLoaded
   const t = useI18n()
-  const theme = useTheme()
+  const c = useFlowColors()
 
   useEffect(() => {
     isUnmountedRef.current = false
@@ -58,85 +36,153 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
     }
   }, [])
 
+  const loadHistory = useCallback(() => {
+    void getSearchHistory().then((history) => {
+      if (isUnmountedRef.current) return
+      setList(history)
+      onHistoryLoadedRef.current?.(history)
+    })
+  }, [])
+
+  useEffect(() => {
+    loadHistory()
+  }, [loadHistory])
+
   useImperativeHandle(
     ref,
     () => ({
       show() {
-        void getSearchHistory().then((list) => {
-          if (isUnmountedRef.current) return
-          setList(list)
-        })
+        loadHistory()
       },
     }),
-    []
+    [loadHistory]
   )
 
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
     clearHistoryList()
     setList([])
-  }
-
-  const handleRemove = useCallback((keyword: string) => {
-    setList((list) => {
-      list = [...list]
-      const index = list.indexOf(keyword)
-      list.splice(index, 1)
-      removeHistoryWord(index)
-      return list
-    })
+    setExpanded(false)
+    onHistoryLoadedRef.current?.([])
+    toast('已清空搜索历史')
   }, [])
 
-  return list.length ? (
-    <View>
-      <View style={styles.titleContent}>
-        <Text size={16}>{t('search_history_search')}</Text>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="清空搜索历史" onPress={handleClear} style={styles.titleBtn}>
-          <Icon name="eraser" color={theme['c-300']} size={14} />
+  const handleRemove = useCallback((keyword: string) => {
+    setList((prev) => {
+      const next = [...prev]
+      const index = next.indexOf(keyword)
+      if (index < 0) return prev
+      next.splice(index, 1)
+      removeHistoryWord(index)
+      onHistoryLoadedRef.current?.(next)
+      return next
+    })
+    toast('已删除该条搜索历史')
+  }, [])
+
+  if (!list.length) return null
+
+  const canCollapse = list.length > COLLAPSED_LIMIT
+  const visibleList = canCollapse && !expanded ? list.slice(0, COLLAPSED_LIMIT) : list
+
+  return (
+    <View style={styles.section}>
+      <View style={styles.headerRow}>
+        <Text size={15} color={c.text} style={styles.sectionTitle}>
+          {t('search_history_search')}
+        </Text>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="清空搜索历史"
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          onPress={handleClear}
+          style={styles.clearBtn}
+        >
+          <Icon name="eraser" color={c.muted} rawSize={16} />
         </TouchableOpacity>
       </View>
-      <View style={styles.list}>
-        {list.map((keyword) => (
-          <ListItem
-            keyword={keyword}
+
+      <View style={styles.chipWrap}>
+        {visibleList.map((keyword) => (
+          <TouchableOpacity
             key={keyword}
-            onSearch={props.onSearch}
-            onRemove={handleRemove}
-          />
+            activeOpacity={0.76}
+            accessibilityRole="button"
+            accessibilityLabel={`搜索 ${keyword}`}
+            onPress={() => onSearch(keyword)}
+            onLongPress={() => handleRemove(keyword)}
+            style={[
+              styles.chip,
+              {
+                backgroundColor: c.glass,
+                borderColor: c.glassLine,
+              },
+            ]}
+          >
+            <Text color={c.text} size={13} numberOfLines={1} style={styles.chipText}>
+              {keyword}
+            </Text>
+          </TouchableOpacity>
         ))}
+
+        {canCollapse ? (
+          <TouchableOpacity
+            activeOpacity={0.76}
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? '收起搜索历史' : '展开全部搜索历史'}
+            onPress={() => setExpanded((v) => !v)}
+            style={[
+              styles.chip,
+              {
+                backgroundColor: c.glass,
+                borderColor: c.glassLine,
+              },
+            ]}
+          >
+            <Text color={c.muted} size={12.5}>
+              {expanded ? '收起 ▴' : '展开 ▾'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     </View>
-  ) : null
+  )
 })
 
-const styles = createStyle({
-  titleContent: {
-    paddingTop: 15,
+const styles = StyleSheet.create({
+  section: {
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    paddingBottom: 14,
+  },
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
   },
-  title: {
-    // paddingLeft: 15,
-    // paddingBottom: 10,
+  sectionTitle: {
+    fontWeight: '700',
   },
-  titleBtn: {
-    marginLeft: 10,
-    padding: 12,
+  clearBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  list: {
-    // paddingLeft: 15,
-    // paddingRight: 15,
+  chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    // paddingBottom: 15,
+    gap: 8,
   },
-  button: {
-    textAlign: 'center',
-    paddingLeft: 14,
-    paddingRight: 14,
-    paddingTop: 10,
-    paddingBottom: 10,
+  chip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: 18,
-    marginRight: 10,
-    marginTop: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: '100%',
+  },
+  chipText: {
+    maxWidth: 220,
   },
 })

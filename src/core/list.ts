@@ -25,9 +25,10 @@ export const playOnlineList = async (listId: string, list: LX.Music.MusicInfoOnl
 /**
  * 覆盖全部列表数据
  * @param data
+ * @param isRemote 是否来自云端/远程同步（为 true 时不再重复记录操作队列和二次触发自动同步）
  */
-export const overwriteListFull = async (data: LX.List.ListActionDataOverwrite) => {
-  await global.list_event.list_data_overwrite(data)
+export const overwriteListFull = async (data: LX.List.ListActionDataOverwrite, isRemote = false) => {
+  await global.list_event.list_data_overwrite(data, isRemote)
 }
 
 /**

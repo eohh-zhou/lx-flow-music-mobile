@@ -171,8 +171,9 @@ export const DEFAULT_SETTING = {
 
   search: {
     temp_source: 'wy' as LX.OnlineSource,
-    source: 'wy' as LX.OnlineSource | 'wy',
+    source: 'all' as LX.OnlineSource | 'all',
     type: 'music' as 'music' | 'songlist' | 'singer' | 'album',
+    defaultAllMigrated: true,
   },
 
   viewPrevState: {

@@ -9,7 +9,7 @@ import { consumeSearchFocus } from '@/core/flowNavigation'
 import searchMusicState from '@/store/search/music/state'
 import searchSonglistState, { type ListInfoItem } from '@/store/search/songlist/state'
 import { getSearchSetting, saveSearchSetting } from '@/utils/data'
-import {createStyle, toast} from '@/utils/tools'
+import { createStyle } from '@/utils/tools'
 import TipList, { type TipListType } from './TipList'
 import List, { type ListType } from './List'
 import { addHistoryWord, setSearchText as setSearchState } from '@/core/search/search'
@@ -27,7 +27,7 @@ export default () => {
   const searchTipListRef = useRef<TipListType>(null)
   const listRef = useRef<ListType>(null)
   const layoutHeightRef = useRef<number>(0)
-  const searchInfo = useRef<SearchInfo>({ temp_source: 'kw', source: 'kw', searchType: 'music' })
+  const searchInfo = useRef<SearchInfo>({ temp_source: 'wy', source: 'all', searchType: 'music' })
   const timeoutRef = useRef<NodeJS.Timeout | null>(null)
   const [selectedList, setSelectedList] = useState<ListInfoItem | null>(null)
   const selectedListRef = useRef(selectedList)
@@ -80,14 +80,17 @@ export default () => {
     }
   }, [selectedList])
 
-  const handleSearch: HeaderBarProps['onSearch'] = useCallback((text) => {
+  const handleSearch: HeaderBarProps['onSearch'] = useCallback((rawText) => {
+    const text = rawText.trim()
     handleHideTipList()
     setSelectedList(null)
     setSearchState(text) // 更新全局状态
-    searchTipListRef.current?.search(text, layoutHeightRef.current)
     headerBarRef.current?.setText(text)
-    headerBarRef.current?.blur()
-    void addHistoryWord(text)
+    if (text) {
+      searchTipListRef.current?.search(text, layoutHeightRef.current)
+      headerBarRef.current?.blur()
+      void addHistoryWord(text)
+    }
     listRef.current?.loadList(text, searchInfo.current.source, searchInfo.current.searchType)
   }, [])
 
@@ -102,9 +105,11 @@ export default () => {
         case 'album':
           headerBarRef.current?.setSourceList(searchMusicState.sources, info.source)
           break
-        case 'songlist':
-          headerBarRef.current?.setSourceList(searchSonglistState.sources, info.source)
+        case 'songlist': {
+          const validSonglistSource = searchSonglistState.sources.includes(info.source) ? info.source : 'all'
+          headerBarRef.current?.setSourceList(searchSonglistState.sources, validSonglistSource)
           break
+        }
       }
       headerBarRef.current?.setText(searchState.searchText)
       listRef.current?.loadList(
@@ -118,12 +123,16 @@ export default () => {
       setSelectedList(null)
       searchInfo.current.searchType = type
       void saveSearchSetting({ type })
-      if ((type === 'singer' || type === 'album') && searchInfo.current.source !== 'wy') {
-        toast('歌手与专辑搜索目前仅支持网易云源')
+      const effectiveSource =
+        type === 'songlist' && !searchSonglistState.sources.includes(searchInfo.current.source)
+          ? 'all'
+          : searchInfo.current.source
+      if (type === 'songlist') {
+        headerBarRef.current?.setSourceList(searchSonglistState.sources, effectiveSource)
+      } else {
+        headerBarRef.current?.setSourceList(searchMusicState.sources, searchInfo.current.source)
       }
-      if (searchState.searchText) {
-        listRef.current?.loadList(searchState.searchText, searchInfo.current.source, type)
-      }
+      listRef.current?.loadList(searchState.searchText, effectiveSource, type)
     }
     global.app_event.on('searchTypeChanged', handleTypeChange)
 
@@ -152,9 +161,7 @@ export default () => {
     setSelectedList(null)
     searchInfo.current.source = source
     void saveSearchSetting({ source })
-    if (searchState.searchText) {
-      listRef.current?.loadList(searchState.searchText, source, searchInfo.current.searchType)
-    }
+    listRef.current?.loadList(searchState.searchText, source, searchInfo.current.searchType)
   }
 
   const handleTipSearch: HeaderBarProps['onTipSearch'] = (text) => {

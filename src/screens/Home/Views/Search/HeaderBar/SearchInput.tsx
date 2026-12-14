@@ -12,7 +12,7 @@ export interface SearchInputProps {
 
 export interface SearchInputType {
   setText: (text: string) => void
-  // getText: () => string
+  getText: () => string
   focus: () => void
   blur: () => void
 }
@@ -21,14 +21,17 @@ export default forwardRef<SearchInputType, SearchInputProps>(
   ({ onChangeText, onSubmit, onBlur, onTouchStart }, ref) => {
     const c = useFlowColors()
     const [text, setText] = useState('')
+    const textRef = useRef('')
+    textRef.current = text
     const inputRef = useRef<InputType>(null)
 
     useImperativeHandle(ref, () => ({
-      // getText() {
-      //   return text.trim()
-      // },
-      setText(text) {
-        setText(text)
+      getText() {
+        return textRef.current.trim()
+      },
+      setText(nextText) {
+        textRef.current = nextText
+        setText(nextText)
       },
       focus() {
         inputRef.current?.focus()
@@ -59,19 +62,21 @@ export default forwardRef<SearchInputType, SearchInputProps>(
     return (
       <Input
         ref={inputRef}
-        placeholder="搜索歌曲、歌手、专辑"
-        accessibilityLabel="搜索歌曲、歌手、专辑"
+        placeholder="搜索歌曲、歌手"
+        accessibilityLabel="搜索歌曲、歌手"
         returnKeyType="search"
+        multiline={false}
+        numberOfLines={1}
+        size={13.5}
         placeholderTextColor={c.muted}
         style={{ color: c.text }}
         value={text}
         onChangeText={handleChangeText}
-        // style={{ ...styles.input, backgroundColor: theme['c-primary-input-background'] }}
         onBlur={onBlur}
         onSubmitEditing={handleSubmit}
         onClearText={handleClearText}
         onTouchStart={onTouchStart}
-        clearBtn
+        clearBtn={Boolean(text)}
       />
     )
   }
