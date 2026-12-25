@@ -21,10 +21,11 @@ export default {
     })
     return this.requestObj.promise.then(({ statusCode, body }) => {
       if (statusCode != 200 || body.code != 200) return Promise.reject(new Error('请求失败'))
-      return body.result.songs
+      return body.result?.songs ?? []
     })
   },
   handleResult(rawData) {
+    if (!Array.isArray(rawData)) return []
     return rawData.map((info) => `${info.name} - ${formatSingerName(info.artists, 'name')}`)
   },
   async search(str) {

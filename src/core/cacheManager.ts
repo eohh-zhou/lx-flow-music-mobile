@@ -3,11 +3,13 @@ import { storageDataPrefix } from '@/config/constant'
 import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/utils/data'
 import { clearAppCache, getAppCacheSize } from '@/utils/nativeModules/cache'
 import { clearCache as clearAudioCache, getCacheSize as getAudioCacheSize } from '@/plugins/player/utils'
+import { clearAudioCacheIndex, getAudioCacheTrackCount } from '@/core/music/audioCacheIndex'
 import { clearRecommendationCache, getRecommendationCacheUsage } from '@/core/recommendation/store'
 
 export interface CacheBreakdown {
   appBytes: number
   audioBytes: number
+  audioCacheTrackCount: number
   recommendationBytes: number
   totalBytes: number
   musicUrlCount: number
@@ -22,11 +24,13 @@ export interface CacheBreakdown {
 export interface CacheManagerDeps {
   getAppCacheSize: () => Promise<number>
   getAudioCacheSize: () => Promise<number>
+  getAudioCacheTrackCount?: () => Promise<number>
   getAllKeys: () => Promise<readonly string[]>
   getMetaCache: () => Promise<{ otherSourceKeys: string[]; lyricKeys: string[] }>
   getRecommendationCacheUsage: () => Promise<{ bytes: number; count: number }>
   clearAppCache: () => Promise<void>
   clearAudioCache: () => Promise<void>
+  clearAudioCacheIndex?: () => Promise<void>
   clearMusicUrl: (keys?: string[]) => Promise<void>
   clearLyric: (keys?: string[]) => Promise<void>
   clearOtherSource: (keys?: string[]) => Promise<void>
@@ -36,11 +40,13 @@ export interface CacheManagerDeps {
 const defaultDeps: CacheManagerDeps = {
   getAppCacheSize,
   getAudioCacheSize,
+  getAudioCacheTrackCount,
   getAllKeys,
   getMetaCache,
   getRecommendationCacheUsage,
   clearAppCache,
   clearAudioCache,
+  clearAudioCacheIndex,
   clearMusicUrl,
   clearLyric,
   clearOtherSource,
@@ -48,9 +54,10 @@ const defaultDeps: CacheManagerDeps = {
 }
 
 export async function inspectCacheBreakdown(deps: CacheManagerDeps = defaultDeps): Promise<CacheBreakdown> {
-  const [appBytes, audioBytes, allKeys, meta, rec] = await Promise.all([
+  const [appBytes, audioBytes, audioCacheTrackCount, allKeys, meta, rec] = await Promise.all([
     deps.getAppCacheSize().catch(() => 0),
     deps.getAudioCacheSize().catch(() => 0),
+    (deps.getAudioCacheTrackCount ?? getAudioCacheTrackCount)().catch(() => 0),
     deps.getAllKeys().catch(() => []),
     deps.getMetaCache().catch(() => ({ otherSourceKeys: [], lyricKeys: [] })),
     deps.getRecommendationCacheUsage().catch(() => ({ bytes: 0, count: 0 })),
@@ -64,6 +71,7 @@ export async function inspectCacheBreakdown(deps: CacheManagerDeps = defaultDeps
   return {
     appBytes: safeApp,
     audioBytes: safeAudio,
+    audioCacheTrackCount: Math.max(0, Number(audioCacheTrackCount) || 0),
     recommendationBytes: safeRec,
     totalBytes: safeApp + safeAudio + safeRec,
     musicUrlCount: musicUrlKeys.length,
@@ -92,7 +100,10 @@ export async function clearCacheCategory(
       await deps.clearAppCache()
       return
     case 'audio':
-      await deps.clearAudioCache()
+      await Promise.all([
+        deps.clearAudioCache(),
+        (deps.clearAudioCacheIndex ?? clearAudioCacheIndex)(),
+      ])
       return
     case 'musicUrl':
       await deps.clearMusicUrl(snapshot?.musicUrlKeys)
@@ -110,6 +121,7 @@ export async function clearCacheCategory(
       await Promise.all([
         deps.clearAppCache(),
         deps.clearAudioCache(),
+        (deps.clearAudioCacheIndex ?? clearAudioCacheIndex)(),
         deps.clearMusicUrl(snapshot?.musicUrlKeys),
         deps.clearLyric(snapshot?.lyricKeys),
         deps.clearOtherSource(snapshot?.otherSourceKeys),

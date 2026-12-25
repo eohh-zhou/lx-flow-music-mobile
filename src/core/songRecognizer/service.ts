@@ -234,7 +234,9 @@ export const resolvePlayableMusic = async (
   const query = `${recognized.title} ${recognized.artist === '未知歌手' ? '' : recognized.artist}`.trim()
   if (!query) return null
 
-  const preferredSources: LX.OnlineSource[] = ['wy', 'tx', 'kw', 'kg']
+  const preferredSources: LX.OnlineSource[] = recognized.txSongMid
+    ? ['tx', 'wy', 'kw', 'kg']
+    : ['wy', 'tx', 'kw', 'kg']
   const results = await Promise.all(
     preferredSources.map(async (source) => {
       try {
@@ -251,6 +253,17 @@ export const resolvePlayableMusic = async (
 
   const candidates = results.flat().filter((item) => item && item.id && item.name)
   if (!candidates.length) return null
+
+  if (recognized.txSongMid) {
+    const exactTx = candidates.find(
+      (cand) =>
+        cand.source === 'tx' &&
+        (String(cand.meta?.songId || '') === recognized.txSongMid ||
+          String((cand as any).songmid || '') === recognized.txSongMid ||
+          String(cand.id || '').endsWith(recognized.txSongMid!))
+    )
+    if (exactTx) return exactTx
+  }
 
   let best: LX.Music.MusicInfoOnline = candidates[0]
   let bestScore = -999

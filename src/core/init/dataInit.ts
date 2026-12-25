@@ -2,6 +2,7 @@
 // import { log } from '@/utils/log'
 import { init as musicSdkInit } from '@/utils/musicSdk'
 import { getUserLists, setUserList } from '@/core/list'
+import { ensureWebDAVSyncBaseInitialized } from '@/core/sync/webdavSync'
 import { setNavActiveId } from '../common'
 import { getViewPrevState } from '@/utils/data'
 import { bootLog } from '@/utils/bootLog'
@@ -39,6 +40,7 @@ export default async (appSetting: LX.AppSetting) => {
   bootLog('User list init...')
   setUserList(await getUserLists()) // 获取用户列表
   setDislikeInfo(await getDislikeInfo()) // 获取不喜欢列表
+  void ensureWebDAVSyncBaseInitialized()
   bootLog('User list inited.')
 
 

@@ -13,6 +13,7 @@ import { filterFileName, filterMusicList, formatPlayTime2, toNewMusicInfo } from
 import { handleImportListPart } from '@/screens/Home/Views/Setting/settings/Backup/actions'
 import {readMetadata, scanAudioFiles, type MusicMetadataFull, readPic} from '@/utils/localMediaMetadata'
 import settingState from '@/store/setting/state'
+import listState from '@/store/list/state'
 import BackgroundTimer from 'react-native-background-timer'
 import { type FileType } from '@/utils/fs'
 
@@ -22,7 +23,10 @@ export const handleRemove = (listInfo: LX.List.UserListInfo) => {
     confirmButtonText: global.i18n.t('list_remove_tip_button'),
   }).then((isRemove) => {
     if (!isRemove) return
-    void removeUserList([listInfo.id])
+    const wasActive = listState.activeListId === listInfo.id
+    void removeUserList([listInfo.id]).then(() => {
+      if (wasActive) global.app_event.changeLoveListVisible(false)
+    })
   })
 }
 

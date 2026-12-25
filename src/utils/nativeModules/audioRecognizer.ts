@@ -64,6 +64,37 @@ export interface NativeFloatingStateEvent {
 export type OverlayActionType = 'start' | 'stop' | 'close' | 'dismissPill' | 'openResult'
 export type FloatingOverlayState = 'idle' | 'listening' | 'result' | 'message'
 
+export interface SpeechRecognitionCapabilities {
+  available: boolean
+  activityFallback: boolean
+  serviceCount: number
+  hasPermission: boolean
+}
+
+export type SpeechRecognitionEventType =
+  | 'ready'
+  | 'beginning'
+  | 'rms'
+  | 'partial'
+  | 'result'
+  | 'end'
+  | 'error'
+
+export interface SpeechRecognitionEvent {
+  type: SpeechRecognitionEventType
+  text: string
+  candidates: string[]
+  level: number
+  code: number
+  message: string
+}
+
+export interface SpeechActivityResult {
+  cancelled: boolean
+  text: string
+  candidates: string[]
+}
+
 interface NativeAudioRecognizerModule {
   startRecording: () => Promise<{ sampleRate: number; recording: boolean; source?: string }>
   startInternalRecording?: () => Promise<{ sampleRate: number; recording: boolean; source?: string }>
@@ -101,6 +132,11 @@ interface NativeAudioRecognizerModule {
   ) => Promise<boolean>
   stopInternalCaptureSession?: () => Promise<boolean>
   bringAppToFront?: () => Promise<boolean>
+  checkSpeechRecognitionAvailable?: () => Promise<SpeechRecognitionCapabilities>
+  startSpeechRecognition?: (locale: string) => Promise<{ listening: boolean; locale: string }>
+  stopSpeechRecognition?: () => Promise<boolean>
+  cancelSpeechRecognition?: () => Promise<boolean>
+  launchSpeechRecognitionActivity?: (locale: string) => Promise<SpeechActivityResult>
   addListener?: (eventName: string) => void
   removeListeners?: (count: number) => void
 }
@@ -119,6 +155,9 @@ export const isInternalAudioCaptureSupportedInBinary = (): boolean =>
       typeof nativeModule.requestInternalCapturePermission === 'function' &&
       typeof nativeModule.startInternalRecording === 'function'
   )
+
+export const isSpeechRecognitionSupportedInBinary = (): boolean =>
+  Boolean(nativeModule && typeof nativeModule.startSpeechRecognition === 'function')
 
 export const requestMicrophonePermission = async (): Promise<boolean> => {
   if (Platform.OS !== 'android') return true
@@ -348,5 +387,61 @@ export const subscribeFloatingState = (
 ): (() => void) => {
   if (!emitter) return () => {}
   const sub = emitter.addListener('audioRecognizerFloatingState', listener)
+  return () => sub.remove()
+}
+
+export const checkSpeechRecognitionAvailable = async (): Promise<SpeechRecognitionCapabilities> => {
+  if (!nativeModule?.checkSpeechRecognitionAvailable) {
+    return {
+      available: false,
+      activityFallback: false,
+      serviceCount: 0,
+      hasPermission: false,
+    }
+  }
+  return nativeModule.checkSpeechRecognitionAvailable()
+}
+
+export const startSpeechRecognition = async (
+  locale = 'zh-CN'
+): Promise<{ listening: boolean; locale: string }> => {
+  if (!nativeModule?.startSpeechRecognition) {
+    throw new Error('当前安装包未包含原生语音识词模块，请升级至最新版本')
+  }
+  const granted = await requestMicrophonePermission()
+  if (!granted) {
+    throw new Error('未获得录音权限，请在系统设置中开启录音权限后重试')
+  }
+  return nativeModule.startSpeechRecognition(locale)
+}
+
+export const stopSpeechRecognition = async (): Promise<boolean> => {
+  if (!nativeModule?.stopSpeechRecognition) return false
+  return nativeModule.stopSpeechRecognition()
+}
+
+export const cancelSpeechRecognition = async (): Promise<boolean> => {
+  if (!nativeModule?.cancelSpeechRecognition) return false
+  return nativeModule.cancelSpeechRecognition()
+}
+
+export const launchSpeechRecognitionActivity = async (
+  locale = 'zh-CN'
+): Promise<SpeechActivityResult> => {
+  if (!nativeModule?.launchSpeechRecognitionActivity) {
+    throw new Error('当前安装包不支持系统语音弹窗识词，请更新至最新版本')
+  }
+  const granted = await requestMicrophonePermission()
+  if (!granted) {
+    throw new Error('未获得录音权限，请在系统设置中开启录音权限后重试')
+  }
+  return nativeModule.launchSpeechRecognitionActivity(locale)
+}
+
+export const subscribeSpeechRecognitionEvent = (
+  listener: (event: SpeechRecognitionEvent) => void
+): (() => void) => {
+  if (!emitter) return () => {}
+  const sub = emitter.addListener('audioRecognizerSpeechEvent', listener)
   return () => sub.remove()
 }

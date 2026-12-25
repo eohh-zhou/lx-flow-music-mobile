@@ -206,6 +206,7 @@ test('cache manager aggregates breakdown and clears selected or all rebuildable 
     '@/utils/data': { clearLyric: async () => {}, clearMusicUrl: async () => {}, clearOtherSource: async () => {}, getMetaCache: async () => ({ otherSourceKeys: [], lyricKeys: [] }) },
     '@/utils/nativeModules/cache': { clearAppCache: async () => {}, getAppCacheSize: async () => 0 },
     '@/plugins/player/utils': { clearCache: async () => {}, getCacheSize: async () => 0 },
+    '@/core/music/audioCacheIndex': { clearAudioCacheIndex: async () => {}, getAudioCacheTrackCount: async () => 0 },
     '@/core/recommendation/store': { clearRecommendationCache: async () => {}, getRecommendationCacheUsage: async () => ({ bytes: 0, count: 0 }) },
   })('src/core/cacheManager.ts')
 

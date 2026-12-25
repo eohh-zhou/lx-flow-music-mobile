@@ -4,6 +4,7 @@ import {dateFormat, formatPlayTime, sizeFormate} from '../../index'
 import { getBatchMusicQualityInfo } from './quality_detail'
 import { updateListMusics } from '@/core/list'
 import playerState from '@/store/player/state'
+import settingState from '@/store/setting/state'
 import {allMusicList} from "@/utils/listManage";
 
 const fetchingDetails = new Set()
@@ -276,16 +277,33 @@ export default {
     return list
   },
   async getList(ids = [], retryNum = 0) {
+    if (!Array.isArray(ids) || !ids.length) return { source: 'wy', list: [] }
     if (retryNum > 2) return Promise.reject(new Error('try max num'))
 
+    // Split large trackId requests into 500-song chunks so NetEase never truncates large playlists
+    if (ids.length > 500) {
+      const merged = []
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = await this.getList(ids.slice(i, i + 500), 0)
+        if (Array.isArray(chunk?.list)) merged.push(...chunk.list)
+      }
+      return { source: 'wy', list: merged }
+    }
+
     try {
+      const effectiveCookie = settingState.setting['common.wy_cookie'] || ''
+      const headers = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        origin: 'https://music.163.com',
+        Referer: 'https://music.163.com/',
+      }
+      if (effectiveCookie && effectiveCookie.trim().length > 10) {
+        headers.cookie = effectiveCookie.trim()
+      }
       const requestObj = httpFetch('https://music.163.com/weapi/v3/song/detail', {
         method: 'post',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
-          origin: 'https://music.163.com',
-        },
+        headers,
         form: weapi({
           c: '[' + ids.map((id) => '{"id":' + id + '}').join(',') + ']',
           ids: '[' + ids.join(',') + ']',
@@ -293,7 +311,30 @@ export default {
       })
       const { body, statusCode } = await requestObj.promise
       if (statusCode != 200 || body.code !== 200) throw new Error('获取歌曲详情失败')
-      return { source: 'wy', list: await this.filterList(body) }
+      const filtered = await this.filterList(body)
+      // Preserve the exact track order requested by the playlist's trackIds
+      const byId = new Map()
+      for (const item of filtered) {
+        byId.set(String(item.songmid ?? item.meta?.songId ?? item.id), item)
+      }
+      const ordered = []
+      const used = new Set()
+      for (const rawId of ids) {
+        const key = String(rawId)
+        const hit = byId.get(key)
+        if (hit && !used.has(key)) {
+          used.add(key)
+          ordered.push(hit)
+        }
+      }
+      for (const item of filtered) {
+        const key = String(item.songmid ?? item.meta?.songId ?? item.id)
+        if (!used.has(key)) {
+          used.add(key)
+          ordered.push(item)
+        }
+      }
+      return { source: 'wy', list: ordered }
     } catch (error) {
       console.log(`获取歌曲详情失败，正在进行第 ${retryNum + 1} 次重试...`, error.message)
       return this.getList(ids, retryNum + 1)

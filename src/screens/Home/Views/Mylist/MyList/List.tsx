@@ -217,7 +217,7 @@ export default ({
       extraData={{ activeListId, covers, counts }}
       maxToRenderPerBatch={9}
       windowSize={9}
-      removeClippedSubviews={true}
+      removeClippedSubviews={false}
       initialNumToRender={18}
       renderItem={renderItem}
       keyExtractor={getkey}

@@ -46,24 +46,32 @@ export default {
   page: 0,
   allPage: 1,
 
-  musicSearch(str, page, limit) {
-    // const searchRequest = eapiRequest('/api/cloudsearch/pc', {
-    //   s: str,
-    //   type: 1, // 1: 单曲, 10: 专辑, 100: 歌手, 1000: 歌单, 1002: 用户, 1004: MV, 1006: 歌词, 1009: 电台, 1014: 视频
-    //   limit,
-    //   total: page == 1,
-    //   offset: limit * (page - 1),
-    // })
-    const searchRequest = eapiRequest('/api/search/song/list/page', {
-        keyword: str,
-        needCorrect: '1',
-        channel: 'typing',
-        offset: limit * (page - 1),
-        scene: 'normal',
-        total: page == 1,
+  async musicSearch(str, page, limit) {
+    const offset = limit * (page - 1)
+    const total = page == 1
+    try {
+      const searchRequest = eapiRequest('/api/cloudsearch/pc', {
+        s: str,
+        type: 1, // 1: 单曲, 10: 专辑, 100: 歌手, 1000: 歌单, 1002: 用户, 1004: MV, 1006: 歌词, 1009: 电台, 1014: 视频
         limit,
+        total,
+        offset,
+      })
+      const { body } = await searchRequest.promise
+      if (body && body.code === 200 && body.result) return body
+    } catch {}
+
+    const query = `s=${encodeURIComponent(str)}&type=1&limit=${limit}&offset=${offset}&total=${total}`
+    const fallbackRequest = httpFetch(`https://music.163.com/api/cloudsearch/pc?${query}`, {
+      method: 'get',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Referer: 'https://music.163.com/',
+        origin: 'https://music.163.com',
+      },
     })
-    return searchRequest.promise.then(({ body }) => body)
+    return fallbackRequest.promise.then(({ body }) => body)
   },
 
   async searchBySerpApi(str) {
@@ -91,7 +99,8 @@ export default {
   },
 
   getSinger(singers) {
-    return singers.map((singer) => singer.name).join('、')
+    if (!Array.isArray(singers)) return ''
+    return singers.map((singer) => singer?.name).filter(Boolean).join('、')
   },
 
   // handleResult(rawList) {
@@ -194,72 +203,88 @@ export default {
   //   )
   // },
   handleResult(rawList) {
-    if (!rawList) return [];
+    if (!Array.isArray(rawList)) return []
 
-    return rawList.map(item => {
-      item = item.baseInfo.simpleSongData
+    return rawList
+      .map((rawItem) => {
+        const item = rawItem?.baseInfo?.simpleSongData ?? rawItem
+        if (!item || !item.id) return null
 
-      const types = [];
-      const _types = {};
-      let size;
+        const types = []
+        const _types = {}
+        let size
+        const privilege = item.privilege || {}
 
-      if (item.hr) {
-        size = sizeFormate(item.hr.size);
-        types.push({ type: 'hires', size });
-        _types.hires = { size };
-      }
-      if (item.sq) {
-        size = sizeFormate(item.sq.size);
-        types.push({ type: 'flac', size });
-        _types.flac = { size };
-      }
-      if (item.h) {
-        size = sizeFormate(item.h.size);
-        types.push({ type: '320k', size });
-        _types['320k'] = { size };
-      }
-      if (item.m && !_types['128k']) {
-        size = sizeFormate(item.m.size);
-        types.push({ type: '128k', size });
-        _types['128k'] = { size };
-      }
-      if (item.l && !_types['128k']) {
-        size = sizeFormate(item.l.size);
-        types.push({ type: '128k', size });
-        _types['128k'] = { size };
-      }
-      types.reverse();
+        if (item.hr || privilege.maxBrLevel == 'hires') {
+          size = item.hr ? sizeFormate(item.hr.size) : null
+          types.push({ type: 'hires', size })
+          _types.hires = { size }
+        }
+        if (item.sq || privilege.maxbr == 999000) {
+          size = item.sq ? sizeFormate(item.sq.size) : null
+          types.push({ type: 'flac', size })
+          _types.flac = { size }
+        }
+        if (item.h || privilege.maxbr >= 320000) {
+          size = item.h ? sizeFormate(item.h.size) : null
+          types.push({ type: '320k', size })
+          _types['320k'] = { size }
+        }
+        if (item.m && !_types['128k']) {
+          size = sizeFormate(item.m.size)
+          types.push({ type: '128k', size })
+          _types['128k'] = { size }
+        }
+        if (item.l && !_types['128k']) {
+          size = sizeFormate(item.l.size)
+          types.push({ type: '128k', size })
+          _types['128k'] = { size }
+        }
+        if (!_types['128k']) {
+          types.push({ type: '128k', size: null })
+          _types['128k'] = { size: null }
+        }
+        types.reverse()
 
-      return {
-        singer: this.getSinger(item.ar),
-        artists: item.ar,
-        name: item.name,
-        fee: item.fee,
-        alias: item.alia && item.alia.length ? item.alia[0] : '',
-        albumName: item.al.name,
-        albumId: item.al.id,
-        source: 'wy',
-        interval: formatPlayTime(item.dt / 1000),
-        songmid: item.id,
-        img: item.al.picUrl,
-        lrc: null,
-        types,
-        _types,
-        typeUrl: {},
-        meta: {
-          songId: item.id,
-          albumName: item.al.name,
-          albumId: item.al.id,
-          picUrl: item.al.picUrl,
-          qualitys: types,
-          _qualitys: _types,
+        const artists = item.ar || item.artists || []
+        const album = item.al || item.album || {}
+        const alias = Array.isArray(item.alia) && item.alia.length
+          ? item.alia[0]
+          : Array.isArray(item.alias) && item.alias.length
+            ? item.alias[0]
+            : ''
+
+        return {
+          singer: this.getSinger(artists),
+          artists,
+          name: item.name || '',
           fee: item.fee,
-          originCoverType: item.originCoverType,
-          noCopyrightRcmd: item.noCopyrightRcmd,
-          mv: item.mv,
-        },
-      }
-    })
+          alias,
+          albumName: album.name || '',
+          albumId: album.id || '',
+          source: 'wy',
+          interval: formatPlayTime((item.dt || item.duration || 0) / 1000),
+          songmid: item.id,
+          img: album.picUrl || '',
+          lrc: null,
+          types,
+          _types,
+          typeUrl: {},
+          meta: {
+            songId: item.id,
+            albumName: album.name || '',
+            albumId: album.id || '',
+            picUrl: album.picUrl || '',
+            qualitys: types,
+            _qualitys: _types,
+            fee: item.fee,
+            originCoverType: item.originCoverType,
+            noCopyrightRcmd: item.noCopyrightRcmd,
+            mv: item.mv,
+          },
+        }
+      })
+      .filter(Boolean)
   },
 
   search(str, page = 1, limit, retryNum = 0, options = {}) {
@@ -270,14 +295,16 @@ export default {
         console.log('retry search:', retryNum)
         return this.search(str, page, limit, retryNum, options)
       }
-      let list = this.handleResult(result.data.resources || [])
+      const rawSongs = result.result?.songs ?? result.data?.resources ?? []
+      let list = this.handleResult(rawSongs)
       if (!list) return this.search(str, page, limit, retryNum, options)
       if (page === 1 && options.enableSerpApi) {
         const serpList = await this.searchBySerpApi(str)
         if (serpList.length) list = uniqueListBySongId([...serpList, ...list])
       }
 
-      this.total = Math.max(result.data.totalCount || 0, list.length)
+      const rawTotal = result.result?.songCount ?? result.data?.totalCount ?? 0
+      this.total = Math.max(rawTotal, list.length)
       this.page = page
       this.allPage = this.total ? Math.ceil(this.total / this.limit) : 0
 

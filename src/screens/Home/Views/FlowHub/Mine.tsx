@@ -4,6 +4,7 @@ import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import FlowIcon from '@/components/common/FlowIcon'
 import { Icon } from '@/components/common/Icon'
+import Menu, { type Menus, type MenuType, type Position } from '@/components/common/Menu'
 import { useFlowColors } from '@/theme/flow'
 import { useTheme } from '@/store/theme/hook'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
@@ -15,12 +16,15 @@ import { openSettingSection } from '@/core/flowNavigation'
 import { getListeningStats, initListeningStats, onListeningStats } from '@/core/player/listeningStats'
 import { useUserProfile } from '@/core/userProfile'
 import { getCachedAccountPlaylists } from '@/utils/accountPlaylists'
+import musicSdk from '@/utils/musicSdk'
+import { scaleSizeW } from '@/utils/pixelRatio'
 import commonState from '@/store/common/state'
 import { COMPONENT_IDS } from '@/config/constant'
 import { getStatusBarStyle, setScreenStatusBarStyle } from '@/navigation/utils'
 import { type ListInfoItem } from '@/store/songlist/state'
 import SonglistDetail from '../../../SonglistDetail'
 import ListNameEdit, { type ListNameEditType } from '../Mylist/MyList/ListNameEdit'
+import { handleRemove as handleRemoveUserList, handleSync as handleSyncUserList } from '../Mylist/MyList/listAction'
 import AccountPlaylistSection from './AccountPlaylistSection'
 import MineBackdrop from './MineBackdrop'
 import MinePlaylistSearchModal from './MinePlaylistSearchModal'
@@ -31,6 +35,86 @@ type MainTab = 'music' | 'online' | 'tools'
 type LocalFilter = 'all' | 'own'
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 }
+const MINE_MENU_WIDTH = scaleSizeW(126)
+
+const MinePlaylistRow = ({
+  list,
+  covers,
+  count,
+  textColor,
+  mutedColor,
+  onOpen,
+  onShowMenu,
+}: {
+  list: LX.List.MyListInfo
+  covers: Record<string, string>
+  count?: number
+  textColor: string
+  mutedColor: string
+  onOpen: (id: string) => void
+  onShowMenu: (listInfo: LX.List.UserListInfo, position: Position) => void
+}) => {
+  const isCustom = list.id !== 'default' && list.id !== 'love'
+  const moreBtnRef = useRef<TouchableOpacity>(null)
+
+  const handleOpenMenu = () => {
+    if (!isCustom) return
+    const userList = list as LX.List.UserListInfo
+    if (moreBtnRef.current?.measure) {
+      moreBtnRef.current.measure((_fx, _fy, width, height, px, py) => {
+        onShowMenu(userList, {
+          x: Math.ceil(px),
+          y: Math.ceil(py),
+          w: Math.ceil(width),
+          h: Math.ceil(height),
+        })
+      })
+    }
+  }
+
+  return (
+    <View style={mineStyles.playlistRowWrap}>
+      <TouchableOpacity
+        activeOpacity={0.72}
+        accessibilityRole="button"
+        onPress={() => onOpen(list.id)}
+        onLongPress={isCustom ? handleOpenMenu : undefined}
+        style={mineStyles.playlistRowMain}
+      >
+        <Image url={covers[list.id]} style={mineStyles.playlistCover} />
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <Text size={15} color={textColor} style={{ fontWeight: '600' }} numberOfLines={1}>
+            {list.name}
+          </Text>
+          <Text size={12} color={mutedColor} numberOfLines={1}>
+            {count == null ? '正在读取…' : `${count}首`}
+          </Text>
+        </View>
+      </TouchableOpacity>
+      {isCustom ? (
+        <TouchableOpacity
+          ref={moreBtnRef}
+          activeOpacity={0.7}
+          hitSlop={HIT_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel={`管理歌单 ${list.name}`}
+          onPress={handleOpenMenu}
+          style={mineStyles.playlistMoreBtn}
+        >
+          <Icon name="dots-vertical" rawSize={17} color={mutedColor} />
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity
+          activeOpacity={0.72}
+          onPress={() => onOpen(list.id)}
+          style={mineStyles.playlistMoreBtn}
+        >
+          <Icon name="chevron-right" rawSize={15} color={mutedColor} />
+        </TouchableOpacity>
+      )}
+    </View>
+  )
+}
 
 export default () => {
   const theme = useTheme()
@@ -47,6 +131,10 @@ export default () => {
   const txOn = Boolean(txCookie && txCookie.trim().length > 10)
 
   const createRef = useRef<ListNameEditType>(null)
+  const playlistMenuRef = useRef<MenuType>(null)
+  const menuListRef = useRef<LX.List.UserListInfo | null>(null)
+  const [playlistMenuVisible, setPlaylistMenuVisible] = useState(false)
+  const [playlistMenus, setPlaylistMenus] = useState<Menus>([])
   const [mainTab, setMainTab] = useState<MainTab>('music')
   const [localFilter, setLocalFilter] = useState<LocalFilter>('all')
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true)
@@ -150,6 +238,50 @@ export default () => {
     setActiveList(id)
     setNavActiveId('nav_love')
   }
+
+  const handleShowPlaylistMenu = useCallback(
+    (listInfo: LX.List.UserListInfo, position: Position) => {
+      menuListRef.current = listInfo
+      const canSync = Boolean(
+        listInfo.source && listInfo.sourceListId && musicSdk[listInfo.source]?.songList
+      )
+      const nextMenus: Menus = [
+        ...(canSync ? [{ action: 'sync', label: '更新歌单' }] : []),
+        { action: 'rename', label: '重命名' },
+        { action: 'remove', label: '删除歌单' },
+      ]
+      setPlaylistMenus(nextMenus)
+      if (playlistMenuVisible) {
+        requestAnimationFrame(() => {
+          playlistMenuRef.current?.show(position)
+        })
+      } else {
+        setPlaylistMenuVisible(true)
+        requestAnimationFrame(() => {
+          playlistMenuRef.current?.show(position)
+        })
+      }
+    },
+    [playlistMenuVisible]
+  )
+
+  const handlePlaylistMenuPress = useCallback(({ action }: Menus[number]) => {
+    const target = menuListRef.current
+    if (!target) return
+    switch (action) {
+      case 'sync':
+        handleSyncUserList(target)
+        break
+      case 'rename':
+        createRef.current?.show(target)
+        break
+      case 'remove':
+        handleRemoveUserList(target)
+        break
+      default:
+        break
+    }
+  }, [])
 
   const handleOpenPlaylist = useCallback((info: ListInfoItem) => {
     setSelectedPlaylist(info)
@@ -529,24 +661,16 @@ export default () => {
                 visibleLocalLists.length ? (
                   <View style={mineStyles.playlistList}>
                     {visibleLocalLists.map((list) => (
-                      <TouchableOpacity
+                      <MinePlaylistRow
                         key={list.id}
-                        activeOpacity={0.72}
-                        accessibilityRole="button"
-                        onPress={() => openList(list.id)}
-                        style={mineStyles.playlistRow}
-                      >
-                        <Image url={covers[list.id]} style={mineStyles.playlistCover} />
-                        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                          <Text size={15} color={c.text} style={{ fontWeight: '600' }} numberOfLines={1}>
-                            {list.name}
-                          </Text>
-                          <Text size={12} color={c.muted} numberOfLines={1}>
-                            {counts[list.id] == null ? '正在读取…' : `${counts[list.id]}首`}
-                          </Text>
-                        </View>
-                        <Icon name="chevron-right" rawSize={15} color={c.muted} />
-                      </TouchableOpacity>
+                        list={list}
+                        covers={covers}
+                        count={counts[list.id]}
+                        textColor={c.text}
+                        mutedColor={c.muted}
+                        onOpen={openList}
+                        onShowMenu={handleShowPlaylistMenu}
+                      />
                     ))}
 
                     {localFilter === 'all' && ownLists.length === 0 ? (
@@ -671,6 +795,14 @@ export default () => {
       </ScrollView>
 
       <ListNameEdit ref={createRef} />
+      {playlistMenuVisible ? (
+        <Menu
+          ref={playlistMenuRef}
+          menus={playlistMenus}
+          onPress={handlePlaylistMenuPress}
+          width={MINE_MENU_WIDTH}
+        />
+      ) : null}
       <ProfileEditModal
         visible={editVisible}
         profile={profile}
@@ -883,11 +1015,24 @@ const mineStyles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 2,
   },
-  playlistRow: {
+  playlistRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  playlistRowMain: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 13,
     paddingVertical: 9,
+  },
+  playlistMoreBtn: {
+    width: 38,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -8,
   },
   playlistCover: {
     width: 54,

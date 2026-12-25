@@ -14,6 +14,7 @@ import { getList, setPlayMusicInfo, setMusicInfo, setPlayListId } from '@/core/p
 import { clearPlayedList, addPlayedList, removePlayedList } from '@/core/player/playedList'
 import { clearTempPlayeList, removeTempPlayList } from '@/core/player/tempPlayList'
 import { getMusicUrl, getPicPath, getLyricInfo } from '@/core/music'
+import { recordAudioCacheUrl } from '@/core/music/audioCacheIndex'
 import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
 import { filterList } from './utils'
@@ -223,6 +224,13 @@ export const setMusicUrl = (
             setResource(currentMusicInfo, url, playerState.progress.nowPlayTime)
           })
         } else {
+          if (/^https?:\/\//i.test(url)) {
+            void recordAudioCacheUrl(
+              currentMusicInfo.id,
+              url,
+              settingState.setting['player.playQuality'] || '320k'
+            )
+          }
           setResource(currentMusicInfo, url, playerState.progress.nowPlayTime)
         }
       }

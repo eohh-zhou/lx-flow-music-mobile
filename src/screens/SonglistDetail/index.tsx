@@ -197,7 +197,7 @@ export default ({ info, onBack, initialScrollToInfo }: { info: ListInfoItem, onB
   }, [info.id, info.source])
 
   useEffect(() => {
-    refreshList()
+    refreshList(true)
   }, [refreshList])
 
   useEffect(() => {

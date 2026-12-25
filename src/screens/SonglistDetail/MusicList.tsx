@@ -84,6 +84,7 @@ export default forwardRef<MusicListType, MusicListProps>(({componentId, isCreato
         })
 
         if (
+          !isRefresh &&
           listDetailInfo.id === id &&
           listDetailInfo.source === source &&
           listDetailInfo.list.length

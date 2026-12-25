@@ -36,19 +36,21 @@ export interface ListType {
   selectAll: (isAll: boolean) => void
   getSelectedList: () => LX.List.ListMusics
   scrollToInfo: (info: LX.Music.MusicInfo) => void
-  scrollToTop: () => void
+  scrollToTop: (animated?: boolean) => void
 }
 
-const usePlayIndex = () => {
+const useActivePlayState = () => {
   const activeListId = useActiveListId()
   const playMusicInfo = usePlayMusicInfo()
   const playInfo = usePlayInfo()
 
-  const playIndex = useMemo(() => {
-    return playMusicInfo.listId == activeListId ? playInfo.playIndex : -1
-  }, [activeListId, playInfo.playIndex, playMusicInfo.listId])
-
-  return playIndex
+  return useMemo(() => {
+    const isCurrentList = playMusicInfo.listId == activeListId
+    return {
+      activeIndex: isCurrentList ? playInfo.playIndex : -1,
+      playingId: isCurrentList ? (playMusicInfo.musicInfo?.id ?? '') : '',
+    }
+  }, [activeListId, playInfo.playIndex, playMusicInfo.listId, playMusicInfo.musicInfo?.id])
 }
 
 const List = forwardRef<ListType, ListProps>(
@@ -57,6 +59,7 @@ const List = forwardRef<ListType, ListProps>(
     const flatListRef = useRef<FlatList>(null)
     const [currentList, setList] = useState<LX.List.ListMusics>([])
     const listFirstScrollRef = useRef(false)
+    const isUpdatingListRef = useRef(true)
     const isMultiSelectModeRef = useRef(false)
     const selectModeRef = useRef<SelectMode>('single')
     const prevSelectIndexRef = useRef(-1)
@@ -105,19 +108,27 @@ const List = forwardRef<ListType, ListProps>(
           })
         })
       },
-      scrollToTop() {
+      scrollToTop(animated = true) {
         flatListRef.current?.scrollToOffset({
           offset: 0,
-          animated: true,
+          animated,
         })
       },
     }))
 
     useEffect(() => {
-      let isUpdateingList = true
+      const clampScrollOffset = (rawOffset: number, listLength: number): number => {
+        if (!Number.isFinite(rawOffset) || rawOffset <= 0 || listLength <= 0) return 0
+        const rowNum = Math.max(1, rowInfo.current.rowNum ?? 1)
+        const totalRows = Math.ceil(listLength / rowNum)
+        // Leave headroom so scrollToOffset never lands past the last visible screen
+        const maxOffset = Math.max(0, (totalRows - 3) * ITEM_HEIGHT)
+        return Math.min(rawOffset, maxOffset)
+      }
+
       const updateList = (id: string) => {
-        if (currentListIdRef.current == id) return
-        isUpdateingList = true
+        if (!id || currentListIdRef.current == id) return
+        isUpdatingListRef.current = true
         setList([])
         currentListIdRef.current = id
         void Promise.all([getListMusics(id), getListPosition(id)]).then(([list, position]) => {
@@ -127,7 +138,8 @@ const List = forwardRef<ListType, ListProps>(
             setSelectedList([])
             setList([...list])
             requestAnimationFrame(() => {
-              isUpdateingList = false
+              if (currentListIdRef.current != id) return
+              isUpdatingListRef.current = false
               listFirstScrollRef.current = true
               if (waitJumpListPositionRef.current) {
                 waitJumpListPositionRef.current = false
@@ -144,7 +156,28 @@ const List = forwardRef<ListType, ListProps>(
                   } catch {}
                 }
               }
-              flatListRef.current?.scrollToOffset({ offset: position, animated: false })
+              const rowNum = Math.max(1, rowInfo.current.rowNum ?? 1)
+              const totalRows = Math.ceil(list.length / rowNum)
+              const safeOffset = clampScrollOffset(position, list.length)
+              if (safeOffset < ITEM_HEIGHT || totalRows <= 1) {
+                flatListRef.current?.scrollToOffset({ offset: 0, animated: false })
+              } else {
+                const targetRow = Math.min(
+                  Math.max(0, totalRows - 1),
+                  Math.floor(safeOffset / ITEM_HEIGHT)
+                )
+                try {
+                  // scrollToIndex forces VirtualizedList to move its render window to targetRow,
+                  // preventing blank screens when jumping deep into large playlists on Android.
+                  flatListRef.current?.scrollToIndex({
+                    index: targetRow,
+                    viewOffset: -(safeOffset - targetRow * ITEM_HEIGHT),
+                    animated: false,
+                  })
+                } catch {
+                  flatListRef.current?.scrollToOffset({ offset: safeOffset, animated: false })
+                }
+              }
             })
           })
         })
@@ -152,11 +185,18 @@ const List = forwardRef<ListType, ListProps>(
       const handleChange = (ids: string[]) => {
         if (!ids.includes(listState.activeListId)) return
         const id = listState.activeListId
-        void getListMusics(id).then((list) => {
+        void Promise.all([getListMusics(id), getListPosition(id)]).then(([list, position]) => {
           if (currentListIdRef.current != id) return
           selectedListRef.current = []
           setSelectedList([])
           setList([...list])
+          if (position <= 0) {
+            requestAnimationFrame(() => {
+              if (currentListIdRef.current != id) return
+              listFirstScrollRef.current = true
+              flatListRef.current?.scrollToOffset({ offset: 0, animated: false })
+            })
+          }
         })
       }
 
@@ -168,7 +208,7 @@ const List = forwardRef<ListType, ListProps>(
             setActiveList(listId)
             if (currentListIdRef.current != listId) waitJumpListPositionRef.current = true
           } else if (playerState.playInfo.playIndex > -1) {
-            if (isUpdateingList) waitJumpListPositionRef.current = true
+            if (isUpdatingListRef.current) waitJumpListPositionRef.current = true
             else {
               try {
                 flatListRef.current?.scrollToIndex({
@@ -186,7 +226,11 @@ const List = forwardRef<ListType, ListProps>(
         if (playerState.playMusicInfo.listId) {
           waitJumpListPositionRef.current = true
           updateList(playerState.playMusicInfo.listId)
+        } else if (listState.activeListId) {
+          updateList(listState.activeListId)
         } else void getListPrevSelectId().then(updateList)
+      } else if (listState.activeListId) {
+        updateList(listState.activeListId)
       } else void getListPrevSelectId().then(updateList)
 
       global.state_event.on('mylistToggled', updateList)
@@ -200,7 +244,7 @@ const List = forwardRef<ListType, ListProps>(
       }
     }, [])
 
-    const activeIndex = usePlayIndex()
+    const { activeIndex, playingId } = useActivePlayState()
     const handlePlay = (index: number) => {
       void playList(listState.activeListId, index)
     }
@@ -264,11 +308,14 @@ const List = forwardRef<ListType, ListProps>(
     }
 
     const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (isUpdatingListRef.current) return
       if (listFirstScrollRef.current) {
         listFirstScrollRef.current = false
         return
       }
-      void saveListPosition(listState.activeListId, nativeEvent.contentOffset.y)
+      const id = currentListIdRef.current || listState.activeListId
+      if (!id) return
+      void saveListPosition(id, Math.max(0, nativeEvent.contentOffset.y))
     }
 
     const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
@@ -283,7 +330,7 @@ const List = forwardRef<ListType, ListProps>(
             onLongPress={handleLongPress}
             onShowMenu={onShowMenu}
             selectedList={selectedList as LX.Music.MusicInfoOnline[]}
-            playingId={playerState.playMusicInfo.musicInfo?.id ?? ''} // 传入当前播放ID
+            playingId={playingId} // 传入当前列表播放ID
             rowInfo={rowInfo.current}
             isShowAlbumName={isShowAlbumName}
             isShowInterval={isShowInterval}
@@ -316,24 +363,43 @@ const List = forwardRef<ListType, ListProps>(
       return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
     }
 
+    const listExtraData = useMemo(
+      () => ({
+        activeIndex,
+        playingId,
+        selectedCount: selectedList.length,
+        showCover,
+        isShowAlbumName,
+        isShowInterval,
+        isShowSource,
+      }),
+      [activeIndex, playingId, selectedList.length, showCover, isShowAlbumName, isShowInterval, isShowSource]
+    )
+
     return (
       <FlatList
         ref={flatListRef}
         onScroll={handleScroll}
+        scrollEventThrottle={32}
         style={styles.list}
         data={currentList}
         ListEmptyComponent={EmptyLibrary}
-        maxToRenderPerBatch={4}
+        maxToRenderPerBatch={12}
         numColumns={rowInfo.current.rowNum}
         horizontal={false}
-        // updateCellsBatchingPeriod={80}
-        windowSize={8}
-        removeClippedSubviews={true}
-        initialNumToRender={12}
+        windowSize={11}
+        removeClippedSubviews={false}
+        initialNumToRender={16}
         renderItem={renderItem}
         keyExtractor={getkey}
-        extraData={activeIndex}
+        extraData={listExtraData}
         getItemLayout={getItemLayout}
+        onScrollToIndexFailed={({ index }) => {
+          flatListRef.current?.scrollToOffset({
+            offset: Math.max(0, index * ITEM_HEIGHT),
+            animated: false,
+          })
+        }}
       />
     )
   }

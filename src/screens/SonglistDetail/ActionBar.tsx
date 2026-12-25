@@ -16,13 +16,14 @@ export default memo(({ onBack }: { onBack: () => void }) => { // 确保接收 on
   const info = useListInfo()
 
   const handlePlayAll = () => {
-    if (!songlistState.listDetailInfo.info.name) return
+    if (!songlistState.listDetailInfo.info.name && !info.name) return
     void handlePlay(info.id, info.source, songlistState.listDetailInfo.list)
   }
 
   const handleCollection = () => {
-    if (!songlistState.listDetailInfo.info.name) return
-    void handleCollect(info.id, info.source, songlistState.listDetailInfo.info.name || info.name)
+    const targetName = songlistState.listDetailInfo.info.name || info.name
+    if (!targetName) return
+    void handleCollect(info.id, info.source, targetName)
   }
 
   return (

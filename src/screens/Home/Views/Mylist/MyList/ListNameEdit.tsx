@@ -53,38 +53,41 @@ export default forwardRef<ListNameEditType, {}>((props, ref) => {
   const alertRef = useRef<ConfirmAlertType>(null)
   const nameInputRef = useRef<NameInputType>(null)
   const [position, setPosition] = useState(0)
+  const positionRef = useRef(0)
   const selectedListInfo = useRef<LX.List.UserListInfo>(initSelectInfo as LX.List.UserListInfo)
   const [visible, setVisible] = useState(false)
 
-  const handleShow = () => {
+  const handleShow = (initialName: string) => {
     alertRef.current?.setVisible(true)
-    const name = position == -1 ? '' : (selectedListInfo.current.name ?? '')
     requestAnimationFrame(() => {
-      nameInputRef.current?.setName(name)
+      nameInputRef.current?.setName(initialName)
       setTimeout(() => {
         nameInputRef.current?.focus()
       }, 300)
     })
   }
   useImperativeHandle(ref, () => ({
-    showCreate(position) {
-      setPosition(position)
-      if (visible) handleShow()
+    showCreate(pos) {
+      positionRef.current = pos
+      setPosition(pos)
+      if (visible) handleShow('')
       else {
         setVisible(true)
         requestAnimationFrame(() => {
-          handleShow()
+          handleShow('')
         })
       }
     },
     show(listInfo) {
+      positionRef.current = -1
       setPosition(-1)
       selectedListInfo.current = listInfo
-      if (visible) handleShow()
+      const initialName = listInfo.name ?? ''
+      if (visible) handleShow(initialName)
       else {
         setVisible(true)
         requestAnimationFrame(() => {
-          handleShow()
+          handleShow(initialName)
         })
       }
     },
@@ -94,9 +97,10 @@ export default forwardRef<ListNameEditType, {}>((props, ref) => {
     let name = nameInputRef.current?.getText() ?? ''
     if (!name.length) return
     if (name.length > 100) name = name.substring(0, 100)
-    if (position == -1) {
+    if (positionRef.current == -1) {
       void updateUserList([{ ...selectedListInfo.current, name }])
     } else {
+      const insertPos = positionRef.current
       void (
         listState.userList.some((l) => l.name == name)
           ? confirmDialog({
@@ -106,7 +110,7 @@ export default forwardRef<ListNameEditType, {}>((props, ref) => {
       ).then((confirmed) => {
         if (!confirmed) return
         const now = Date.now()
-        void createUserList(position, [{ id: `userlist_${now}`, name, locationUpdateTime: now }])
+        void createUserList(insertPos, [{ id: `userlist_${now}`, name, locationUpdateTime: now }])
       })
     }
     alertRef.current?.setVisible(false)

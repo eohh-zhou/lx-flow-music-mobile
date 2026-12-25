@@ -1,20 +1,29 @@
 // import { dateFormat } from '@/utils/common'
-import { setListUpdateTime } from '@/utils/data'
+import { saveListPosition, setListUpdateTime } from '@/utils/data'
 import { overwriteListMusics, setFetchingListStatus } from './list'
-import { getListDetailAll } from '@/core/songlist'
+import { clearSonglistDetailCache, getListDetailAll } from '@/core/songlist'
 import { getListDetailAll as getBoardListAll } from '@/core/leaderboard'
+
+export const normalizeSourceListId = (source: LX.OnlineSource, rawSourceListId: string): string => {
+  const trimmed = String(rawSourceListId ?? '').trim()
+  if (!trimmed || /^board__/.test(trimmed)) return trimmed
+  const prefix = `${source}__`
+  return trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed
+}
 
 const fetchList = async (id: string, source: LX.OnlineSource, sourceListId: string) => {
   setFetchingListStatus(id, true)
 
+  const normalizedId = normalizeSourceListId(source, sourceListId)
   let promise
-  if (/^board__/.test(sourceListId)) {
-    const id = sourceListId.replace(/^board__/, '')
-    promise = id
-      ? getBoardListAll(id, true)
+  if (/^board__/.test(normalizedId)) {
+    const boardId = normalizedId.replace(/^board__/, '')
+    promise = boardId
+      ? getBoardListAll(boardId, true)
       : Promise.reject(new Error('id not defined: ' + sourceListId))
   } else {
-    promise = getListDetailAll(source, sourceListId, true)
+    clearSonglistDetailCache(source, normalizedId)
+    promise = getListDetailAll(source, normalizedId, true)
   }
   return promise.finally(() => {
     setFetchingListStatus(id, false)
@@ -30,9 +39,10 @@ export default async (targetListInfo: LX.List.UserListInfo) => {
     targetListInfo.sourceListId
   )
   // console.log(list)
-  void overwriteListMusics(targetListInfo.id, list)
+  await overwriteListMusics(targetListInfo.id, list)
+  await saveListPosition(targetListInfo.id, 0)
   const now = Date.now()
-  void setListUpdateTime(targetListInfo.id, now)
+  await setListUpdateTime(targetListInfo.id, now)
   // TODO
   // setUpdateTime(targetListInfo.id, dateFormat(now))
 }

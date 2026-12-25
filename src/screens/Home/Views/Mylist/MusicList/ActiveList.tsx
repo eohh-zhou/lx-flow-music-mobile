@@ -4,7 +4,7 @@ import { TouchableOpacity } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import { BorderWidths } from '@/theme'
 import { useTheme } from '@/store/theme/hook'
-import { useActiveListId, useListFetching } from '@/store/list/hook'
+import { useActiveListId, useListFetching, useMyList } from '@/store/list/hook'
 import listState from '@/store/list/state'
 import { createStyle } from '@/utils/tools'
 import { getListPrevSelectId } from '@/utils/data'
@@ -13,6 +13,8 @@ import Text from '@/components/common/Text'
 import { LIST_IDS } from '@/config/constant'
 import Loading from '@/components/common/Loading'
 import { useSettingValue } from '@/store/setting/hook'
+import musicSdk from '@/utils/musicSdk'
+import { handleSync } from '../MyList/listAction'
 
 export interface ActiveListProps {
   onShowSearchBar: () => void
@@ -29,8 +31,24 @@ export default forwardRef<ActiveListType, ActiveListProps>(
   ({ onShowSearchBar, onScrollToTop, showCover, onToggleView, onStartReorder }, ref) => {
     const theme = useTheme()
     const currentListId = useActiveListId()
+    const allList = useMyList()
     const fetching = useListFetching(currentListId)
     const langId = useSettingValue('common.langId')
+    const currentUserList = useMemo(() => {
+      if (
+        currentListId === LIST_IDS.TEMP ||
+        currentListId === LIST_IDS.DEFAULT ||
+        currentListId === LIST_IDS.LOVE
+      ) {
+        return null
+      }
+      return (allList.find((l) => l.id === currentListId) as LX.List.UserListInfo | undefined) ?? null
+    }, [allList, currentListId])
+    const canSyncSourceList = Boolean(
+      currentUserList?.source &&
+        currentUserList?.sourceListId &&
+        musicSdk[currentUserList.source]?.songList
+    )
     const currentListName = useMemo(() => {
       switch (currentListId) {
         case LIST_IDS.TEMP:
@@ -40,9 +58,9 @@ export default forwardRef<ActiveListType, ActiveListProps>(
         case LIST_IDS.LOVE:
           return global.i18n.t('list_name_love')
         default:
-          return listState.allList.find((l) => l.id === currentListId)?.name ?? ''
+          return currentUserList?.name ?? listState.allList.find((l) => l.id === currentListId)?.name ?? ''
       }
-    }, [currentListId, langId])
+    }, [currentListId, currentUserList, langId])
     const [visibleBar, setVisibleBar] = useState(true)
 
     useImperativeHandle(ref, () => ({
@@ -56,8 +74,9 @@ export default forwardRef<ActiveListType, ActiveListProps>(
     }
 
     useEffect(() => {
+      if (listState.activeListId) return
       void getListPrevSelectId().then((id) => {
-        setActiveList(id)
+        if (!listState.activeListId && id) setActiveList(id)
       })
     }, [])
 
@@ -81,6 +100,17 @@ export default forwardRef<ActiveListType, ActiveListProps>(
         <Text size={18} style={[styles.currentListText, { fontWeight: '700' }]} numberOfLines={1} color={theme['c-button-font']}>
           {currentListName}
         </Text>
+        {canSyncSourceList && currentUserList ? (
+          <TouchableOpacity
+            disabled={fetching}
+            accessibilityRole="button"
+            accessibilityLabel="从原平台同步更新此歌单"
+            style={[styles.currentListBtns, fetching && { opacity: 0.45 }]}
+            onPress={() => handleSync(currentUserList)}
+          >
+            <Icon color={theme['c-button-font']} name="available_updates" size={16} />
+          </TouchableOpacity>
+        ) : null}
         {onStartReorder ? (
           <TouchableOpacity
             accessibilityRole="button"

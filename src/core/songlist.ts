@@ -122,10 +122,18 @@ const getListDetailLimit = async (
 
   return (
     musicSdk[source]?.songList.getListDetail(id, sourcePage + 1).then((result: ListDetailInfo) => {
-      if (listCache !== cache.get(listKey)) return
-      result.list = deduplicationList(
-        result.list.map((m) => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[]
+      const normalizedList = deduplicationList(
+        (result?.list ?? []).map((m) => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[]
       )
+      if (listCache !== cache.get(listKey)) {
+        return {
+          ...result,
+          list: normalizedList,
+          page,
+          limit: LIST_LOAD_LIMIT,
+        }
+      }
+      result.list = normalizedList
       let p = page
       const tempList = listCache.get(tempListKey) as ListDetailInfo['list']
       if (tempList) {
@@ -142,10 +150,13 @@ const getListDetailLimit = async (
         p++
       }
       sourcePage++
+      const safeLimit = Math.max(1, Number(result.limit) || LIST_LOAD_LIMIT)
+      const totalSourcePages = Math.ceil((Number(result.total) || 0) / safeLimit)
       do {
         if (
+          result.list.length > 0 &&
           result.list.length < LIST_LOAD_LIMIT &&
-          sourcePage < Math.ceil(result.total / result.limit)
+          sourcePage < totalSourcePages
         ) {
           listCache.set(tempListKey, result.list.splice(0, LIST_LOAD_LIMIT))
           break
@@ -161,7 +172,31 @@ const getListDetailLimit = async (
         })
         p++
       } while (result.list.length > 0)
-      return (listCache.get(`sdetail__${source}__${id}__${page}`) as DetailPageCache).data
+      const cachedPage = listCache.get(`sdetail__${source}__${id}__${page}`) as
+        | DetailPageCache
+        | undefined
+      if (cachedPage?.data) return cachedPage.data
+      const leftoverTemp = listCache.get(tempListKey) as ListDetailInfo['list'] | undefined
+      if (leftoverTemp?.length) {
+        listCache.delete(tempListKey)
+        const fallbackData: ListDetailInfo = {
+          ...result,
+          list: leftoverTemp,
+          page,
+          limit: LIST_LOAD_LIMIT,
+        }
+        listCache.set(`sdetail__${source}__${id}__${page}`, {
+          data: fallbackData,
+          sourcePage,
+        })
+        return fallbackData
+      }
+      return {
+        ...result,
+        list: [],
+        page,
+        limit: LIST_LOAD_LIMIT,
+      }
     }) ?? Promise.reject(new Error('source not found'))
   )
 }
@@ -182,6 +217,20 @@ export const setListDetail: typeof songlistActions.setListDetail = (result, id, 
 
 export const clearListDetail = () => {
   songlistActions.clearListDetail()
+}
+
+/**
+ * 清理歌单详情内存缓存，避免在线歌单新增/重排歌曲后仍命中旧缓存
+ */
+export const clearSonglistDetailCache = (source?: LX.OnlineSource, id?: string) => {
+  if (source && id) {
+    cache.delete(`sdetail__${source}__${id}`)
+    return
+  }
+  const prefix = source ? `sdetail__${source}__` : 'sdetail__'
+  for (const key of Array.from(cache.keys())) {
+    if (key.startsWith(prefix)) cache.delete(key)
+  }
 }
 
 /**
@@ -238,17 +287,19 @@ export const getListDetailAll = async (
   }
   return loadData(1)
     .then(async (result) => {
-      if (result.total <= result.limit) return result.list
+      const safeLimit = Math.max(1, Number(result?.limit) || LIST_LOAD_LIMIT)
+      const firstList = result?.list ?? []
+      if (!firstList.length || (result?.total ?? 0) <= safeLimit) return firstList
 
-      let maxPage = Math.ceil(result.total / result.limit)
-      const loadDetail = async (loadPage = 2): Promise<LX.Music.MusicInfoOnline[]> => {
-        return loadPage == maxPage
-          ? loadData(loadPage).then((result) => result.list)
-          : loadData(loadPage).then((result1) =>
-              loadDetail(++loadPage).then((result2) => [...result1.list, ...result2])
-            )
+      const maxPage = Math.ceil(result.total / safeLimit)
+      const all = [...firstList]
+      for (let loadPage = 2; loadPage <= maxPage; loadPage++) {
+        const nextPage = await loadData(loadPage)
+        const nextItems = nextPage?.list ?? []
+        if (!nextItems.length) break
+        all.push(...nextItems)
       }
-      return loadDetail().then((result2) => [...result.list, ...result2])
+      return all
     })
     .then((list) => deduplicationList(list))
 }

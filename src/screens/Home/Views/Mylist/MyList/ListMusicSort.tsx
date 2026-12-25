@@ -6,6 +6,7 @@ import { createStyle } from '@/utils/tools'
 import { useI18n } from '@/lang'
 import CheckBox from '@/components/common/CheckBox'
 import { getListMusics, setFetchingListStatus, updateListMusicPosition } from '@/core/list'
+import { saveListPosition } from '@/utils/data'
 import { sortListMusicInfo } from './utils'
 
 const Title = ({ title }: { title: string }) => {
@@ -139,14 +140,18 @@ export default forwardRef<ListMusicSortType, {}>((props, ref) => {
     let list = [...(await getListMusics(id))]
     setFetchingListStatus(id, true)
     requestAnimationFrame(() => {
-      void InteractionManager.runAfterInteractions(() => {
-        list = sortListMusicInfo(list, type, name!, global.i18n.locale)
-        void updateListMusicPosition(
-          id,
-          0,
-          list.map((m) => m.id)
-        )
-        setFetchingListStatus(id, false)
+      void InteractionManager.runAfterInteractions(async () => {
+        try {
+          list = sortListMusicInfo(list, type, name!, global.i18n.locale)
+          await saveListPosition(id, 0)
+          await updateListMusicPosition(
+            id,
+            0,
+            list.map((m) => m.id)
+          )
+        } finally {
+          setFetchingListStatus(id, false)
+        }
       })
     })
 

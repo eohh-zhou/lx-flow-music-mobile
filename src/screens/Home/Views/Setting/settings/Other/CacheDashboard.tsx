@@ -26,6 +26,7 @@ const AUDIO_CAP_OPTIONS = [
   { label: '512 MB', value: '512' },
   { label: '1 GB', value: '1024' },
   { label: '2 GB', value: '2048' },
+  { label: '4 GB', value: '4096' },
 ] as const
 
 export default memo(() => {
@@ -144,8 +145,10 @@ export default memo(() => {
           {([
             {
               key: 'audio' as CacheCategory,
-              title: '在线音频缓存',
-              detail: breakdown ? sizeFormate(breakdown.audioBytes) : '…',
+              title: '在线音频缓存（自动离线保底）',
+              detail: breakdown
+                ? `${sizeFormate(breakdown.audioBytes)}${breakdown.audioCacheTrackCount > 0 ? ` · 已索引 ${breakdown.audioCacheTrackCount} 首` : ''}`
+                : '…',
             },
             {
               key: 'app' as CacheCategory,

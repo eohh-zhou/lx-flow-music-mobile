@@ -627,3 +627,257 @@ test('internal audio capture service, native DSP engine, floating overlay, and b
   const normalReason = ctrl.buildInternalNoMatchReason(0.25)
   assert.match(normalReason.title, /未能识别/)
 })
+
+test('lyricSearchEngine cleans transcripts, slices long phrases, and fuses NetEase + QQ lyric hits cleanly', async () => {
+  const wyEapiRequests = []
+  const wyRequests = []
+  const txRequests = []
+  const fallbackQueries = []
+
+  const makeWySongsBody = (query) => {
+    if (query.includes('不存在的火星歌词')) {
+      return { code: 200, result: { songs: [] } }
+    }
+    return {
+      code: 200,
+      result: {
+        songs: [
+          {
+            id: 1935650228,
+            name: '左手右手 (DJ Remix)',
+            ar: [{ name: 'Small wave' }],
+            al: { name: '左手右手 Remix', picUrl: 'http://p1.music.126.net/remix.jpg' },
+            dt: 226000,
+            lyrics: ['<b>当困难来临的时候</b>', '请你举起你的左手'],
+          },
+          {
+            id: 394990,
+            name: '左手右手',
+            ar: [{ name: '杨沛宜' }],
+            al: {
+              name: '喜羊羊与灰太狼之虎虎生威 电影原声大碟',
+              picUrl: 'http://p1.music.126.net/orig.jpg',
+            },
+            dt: 161840,
+            lyrics: ['作词：卢永强', '<b>当困难来临的时候</b>', '请你举起你的左手'],
+          },
+          {
+            id: 2101475798,
+            name: '左手右手',
+            ar: [{ name: '林怡婕' }],
+            al: { name: '左手右手', picUrl: 'http://p1.music.126.net/cover2.jpg' },
+            dt: 186491,
+            lyrics: ['<b>当困难来临的时候</b>', '请你举起你的左手'],
+          },
+        ],
+      },
+    }
+  }
+
+  const lyricMod = loadModules({
+    '@/utils/musicSdk/wy/utils': {
+      eapiRequest: (apiPath, data) => {
+        wyEapiRequests.push({ apiPath, data })
+        if (String(data?.s || '').includes('触发EAPI降级')) {
+          return { promise: Promise.reject(new Error('eapi mocked failure')) }
+        }
+        return { promise: Promise.resolve({ statusCode: 200, body: makeWySongsBody(String(data?.s || '')) }) }
+      },
+    },
+    '@/utils/request': {
+      httpFetch: (url, opts) => {
+        wyRequests.push({ url, form: opts?.form })
+        const query = opts?.form?.s || ''
+        return { promise: Promise.resolve({ statusCode: 200, body: makeWySongsBody(query) }) }
+      },
+    },
+    '@/utils/musicSdk/tx/utils': {
+      signRequest: async (payload) => {
+        const query = payload?.req?.param?.query || ''
+        txRequests.push({ searchType: payload?.req?.param?.search_type, query })
+        if (query.includes('不存在的火星歌词')) {
+          return { body: { code: 0, req: { code: 0, data: { body: { item_song: [] } } } } }
+        }
+        return {
+          body: {
+            code: 0,
+            req: {
+              code: 0,
+              data: {
+                body: {
+                  item_song: [
+                    {
+                      mid: '000KDPfR0FMjQR',
+                      title: '左手右手',
+                      singer: [{ name: '杨沛宜', mid: 's1' }],
+                      album: { name: 'K情歌精选10', mid: 'alb_comp' },
+                      interval: 161,
+                      lyric: '词：卢永强\n当困难来临的时候\n请你举起你的左手',
+                    },
+                    {
+                      mid: '0034axGS2MI3sT',
+                      title: '青花瓷',
+                      singer: [{ name: '周杰伦', mid: 'jay' }],
+                      album: { name: '我很忙', mid: '002eFUFm219234' },
+                      interval: 239,
+                      lyric: '天青色等烟雨 而我在等你\n炊烟袅袅升起 隔江千万里',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }
+      },
+    },
+    '@/utils/musicSdk': {
+      __esModule: true,
+      default: {
+        wy: {
+          musicSearch: {
+            search: async (q) => {
+              fallbackQueries.push(q)
+              return {
+                list: [
+                  {
+                    source: 'wy',
+                    songmid: '999888',
+                    name: '火星情歌',
+                    singer: '测试歌手',
+                    albumName: '火星专辑',
+                    img: 'https://example.com/mars.jpg',
+                  },
+                ],
+              }
+            },
+          },
+        },
+        tx: { musicSearch: { search: async () => ({ list: [] }) } },
+      },
+    },
+  })('src/core/songRecognizer/lyricSearchEngine.ts')
+
+  // 1. Transcript cleanup (preserving English contractions) & long-phrase slicing
+  assert.equal(lyricMod.cleanLyricTranscript('嗯啊，当困难来临的时候！！啦'), '当困难来临的时候')
+  assert.equal(lyricMod.cleanLyricTranscript("I don't wanna miss a thing!"), "I don't wanna miss a thing")
+  const sliced = lyricMod.buildLyricSearchQueries(['当困难来临的时候请你举起你的左手左手代表着方向'])
+  assert.ok(sliced.length >= 2 && sliced.length <= 3)
+  assert.equal(sliced[0], '当困难来临的时候请你举起你的左手左手代表着方向')
+
+  // 2. Typo-tolerant similarity & metadata filtering
+  const typoSim = lyricMod.computeLyricSimilarity('当困难来领的时候', '当困难来临的时候')
+  const unrelatedSim = lyricMod.computeLyricSimilarity('当困难来领的时候', '夜空中最亮的星')
+  assert.ok(typoSim > 0.65 && unrelatedSim < 0.2)
+  const cleanSnippet = lyricMod.extractCleanLyricSnippet(
+    ['作词：卢永强', '作曲：吴军', '<b>当困难来临的时候</b>', '请你举起你的左手'],
+    '当困难来临的时候'
+  )
+  assert.equal(cleanSnippet, '当困难来临的时候 / 请你举起你的左手')
+
+  // 3. Cross-platform fusion ranks original studio track #1 with both wySongId & txSongMid and prefers EAPI
+  const res = await lyricMod.recognizeByLyrics(['嗯，当困难来领的时候', '当困难来临的时候'])
+  assert.equal(res.usedFallbackSearch, false)
+  assert.equal(res.allErrored, false)
+  assert.ok(wyEapiRequests.length >= 2 && wyEapiRequests.every((r) => r.data?.type === 1006))
+  assert.ok(txRequests.every((r) => r.searchType === 7))
+  assert.ok(res.tracks.length >= 2)
+  assert.equal(res.tracks[0].title, '左手右手')
+  assert.equal(res.tracks[0].artist, '杨沛宜')
+  assert.equal(res.tracks[0].engine, 'lyric')
+  assert.equal(res.tracks[0].wySongId, '394990')
+  assert.equal(res.tracks[0].txSongMid, '000KDPfR0FMjQR')
+  assert.equal(res.tracks[0].album, '喜羊羊与灰太狼之虎虎生威 电影原声大碟')
+  assert.ok(res.tracks[0].cover.startsWith('https://'))
+  assert.ok(res.tracks[0].matchedSources.includes('wy') && res.tracks[0].matchedSources.includes('tx'))
+
+  // 3b. EAPI failure falls back cleanly to public NetEase cloudsearch endpoint
+  const beforeDirectCount = wyRequests.length
+  const eapiFb = await lyricMod.recognizeByLyrics(['触发EAPI降级'])
+  assert.ok(wyRequests.length > beforeDirectCount)
+  assert.ok(eapiFb.tracks.length > 0)
+
+  // 4. Fallback to standard song search when lyric endpoints return empty
+  const fb = await lyricMod.recognizeByLyrics(['不存在的火星歌词'])
+  assert.equal(fb.usedFallbackSearch, true)
+  assert.equal(fb.allErrored, false)
+  assert.equal(fallbackQueries[0], '不存在的火星歌词')
+  assert.equal(fb.tracks[0].title, '火星情歌')
+})
+
+test('resolvePlayableMusic locks exact QQ Music track when txSongMid is provided', async () => {
+  const { service } = createRecognizerHarness({
+    musicSdk: {
+      tx: {
+        musicSearch: {
+          search: async () => ({
+            list: [
+              { source: 'tx', songmid: 'wrong_mid', name: '青花瓷', singer: '周杰伦', albumName: '精选' },
+              { source: 'tx', songmid: '0034axGS2MI3sT', name: '青花瓷', singer: '周杰伦', albumName: '我很忙' },
+            ],
+          }),
+        },
+      },
+      wy: { musicSearch: { search: async () => ({ list: [] }) } },
+      kw: { musicSearch: { search: async () => ({ list: [] }) } },
+      kg: { musicSearch: { search: async () => ({ list: [] }) } },
+    },
+  })
+
+  const resolved = await service.resolvePlayableMusic({
+    id: 'lyric_tx_0034axGS2MI3sT',
+    title: '青花瓷',
+    artist: '周杰伦',
+    album: '我很忙',
+    cover: '',
+    engine: 'lyric',
+    score: 0.95,
+    txSongMid: '0034axGS2MI3sT',
+    recognizedAt: Date.now(),
+  })
+  assert.ok(resolved)
+  assert.equal(resolved.source, 'tx')
+  assert.equal(resolved.meta.songId, '0034axGS2MI3sT')
+})
+
+test('native Android speech recognition and lyric mode UI contracts are wired', () => {
+  const manifest = fs.readFileSync(
+    path.join(mobileRoot, 'android/app/src/main/AndroidManifest.xml'),
+    'utf8'
+  )
+  assert.match(manifest, /android\.speech\.RecognitionService/)
+  assert.match(manifest, /android\.speech\.action\.RECOGNIZE_SPEECH/)
+
+  const moduleJava = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/com/lxnetease/music/mobile/recognizer/AudioRecognizerModule.java'
+    ),
+    'utf8'
+  )
+  assert.match(moduleJava, /public void checkSpeechRecognitionAvailable\(Promise promise\)/)
+  assert.match(moduleJava, /public void startSpeechRecognition\(/)
+  assert.match(moduleJava, /public void stopSpeechRecognition\(Promise promise\)/)
+  assert.match(moduleJava, /public void cancelSpeechRecognition\(Promise promise\)/)
+  assert.match(moduleJava, /public void launchSpeechRecognitionActivity\(/)
+  assert.match(moduleJava, /audioRecognizerSpeechEvent/)
+  assert.match(moduleJava, /SpeechRecognizer\.createSpeechRecognizer/)
+  assert.match(moduleJava, /cancelSpeechRecognitionInternal/)
+  assert.match(moduleJava, /pickBestFallbackPartialText/)
+
+  const bridgeSrc = fs.readFileSync(
+    path.join(mobileRoot, 'src/utils/nativeModules/audioRecognizer.ts'),
+    'utf8'
+  )
+  assert.match(bridgeSrc, /startSpeechRecognition/)
+  assert.match(bridgeSrc, /subscribeSpeechRecognitionEvent/)
+  assert.match(bridgeSrc, /launchSpeechRecognitionActivity/)
+
+  const screenSrc = fs.readFileSync(
+    path.join(mobileRoot, 'src/screens/Home/Views/SongRecognizer/index.tsx'),
+    'utf8'
+  )
+  assert.match(screenSrc, /唱词识曲/)
+  assert.match(screenSrc, /recognizeByLyrics/)
+  assert.match(screenSrc, /startLyricVoiceSession/)
+  assert.match(screenSrc, /manualLyricInput/)
+})

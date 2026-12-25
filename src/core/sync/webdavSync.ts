@@ -9,6 +9,7 @@ import { debounce } from '@/utils/common'
 import { clearOperationQueue, loadOperationQueue } from './opQueue'
 import { overwriteUserApis } from '@/core/userApi.ts'
 import { getPlayHistory, savePlayHistory } from '@/utils/data'
+import { getData, saveData } from '@/plugins/storage'
 import {
   normalizeDownloadTasksForSync,
   normalizeRemoteSyncedDownloadTasks,
@@ -21,23 +22,37 @@ import {
   onListeningFlushed,
 } from '@/core/player/listeningStats'
 import {
+  buildWebDAVListsBase,
   canonicalListeningArchiveJSON,
   canonicalOnlineListsJSON,
+  canonicalTombstonesJSON,
+  hasAnyTombstones,
   mergeListeningArchives,
   mergeListsAdditive,
+  mergeListsWithBase,
   normalizeListeningArchiveFile,
+  normalizeWebDAVListsBase,
+  normalizeWebDAVTombstones,
   stripLocalTracksForUpload,
   type SyncedListeningArchiveFile,
+  type WebDAVListsBase,
+  type WebDAVTombstones,
 } from './webdavMerge'
+
+const WEBDAV_BASE_STORAGE_KEY = '@flow_webdav_lists_base_v1'
 
 let listsChanged = false
 let isSyncing = false
+let isApplyingRemote = false
+let pendingResync = false
+let cachedListsBase: WebDAVListsBase | null | undefined
 
 interface ListsSyncFile {
   version?: string
   lastModified: number
   data: LX.List.ListDataFull
   dislike?: string
+  tombstones?: WebDAVTombstones
   playHistory?: LX.Player.PlayHistoryItem[]
   downloadTasks?: LX.Download.DownloadTask[]
 }
@@ -46,6 +61,52 @@ interface ListsSyncExtraData {
   playHistory: LX.Player.PlayHistoryItem[]
   downloadTasks: LX.Download.DownloadTask[]
   dislike?: string
+  tombstones?: WebDAVTombstones
+}
+
+async function loadSavedListsBase(): Promise<WebDAVListsBase | null> {
+  if (cachedListsBase !== undefined) return cachedListsBase
+  try {
+    const raw = await getData<WebDAVListsBase>(WEBDAV_BASE_STORAGE_KEY)
+    cachedListsBase = normalizeWebDAVListsBase(raw)
+  } catch {
+    cachedListsBase = null
+  }
+  return cachedListsBase
+}
+
+async function persistListsBase(lists: LX.List.ListDataFull): Promise<void> {
+  const next = buildWebDAVListsBase(lists)
+  cachedListsBase = next
+  try {
+    await saveData(WEBDAV_BASE_STORAGE_KEY, next)
+  } catch (error: any) {
+    log.warn(`[WebDAV Sync] Failed to persist sync base: ${error?.message ?? error}`)
+  }
+}
+
+/**
+ * Upgrade bootstrap: for users upgrading from <= v1.0.6 who already synced via WebDAV
+ * (`lastSyncTimeLists > 0`) but don't yet have `@flow_webdav_lists_base_v1` persisted,
+ * snapshot the current local lists right after startup load (before any user edit) so their
+ * very first playlist deletion or track reorder after upgrading takes effect immediately
+ * without resurrecting once. Brand-new/unsynced devices (`lastSyncTimeLists === 0`) stay
+ * baseless so their first sync still performs a safe additive union.
+ */
+export async function ensureWebDAVSyncBaseInitialized(): Promise<boolean> {
+  if (!settingState.setting['sync.webdav.enable']) return false
+  const lastSync = Number(settingState.setting['sync.webdav.lastSyncTimeLists'] ?? 0)
+  if (!Number.isFinite(lastSync) || lastSync <= 0) return false
+  const existing = await loadSavedListsBase()
+  if (existing) return false
+  try {
+    const { lists } = await getAllDataForSync()
+    await persistListsBase(lists)
+    return true
+  } catch (error: any) {
+    log.warn(`[WebDAV Sync] Failed to bootstrap sync base: ${error?.message ?? error}`)
+    return false
+  }
 }
 
 // 初始化时加载操作队列
@@ -87,8 +148,12 @@ if (typeof onListeningFlushed === 'function') {
 }
 
 export const markListsChanged = () => {
-  if (isSyncing || !settingState.setting['sync.webdav.enable']) return
+  if (isApplyingRemote || !settingState.setting['sync.webdav.enable']) return
   listsChanged = true
+  if (isSyncing) {
+    pendingResync = true
+    return
+  }
   debouncedSync()
 }
 
@@ -147,6 +212,9 @@ async function uploadLists(
   if (typeof resolvedExtra.dislike === 'string') {
     dataObject.dislike = resolvedExtra.dislike
   }
+  if (hasAnyTombstones(resolvedExtra.tombstones)) {
+    dataObject.tombstones = normalizeWebDAVTombstones(resolvedExtra.tombstones)
+  }
   await webdav.uploadFile(path, JSON.stringify(dataObject))
   updateSetting({ 'sync.webdav.lastSyncTimeLists': timestamp })
   return timestamp
@@ -157,6 +225,7 @@ const normalizeRemoteListsData = (remoteData: ListsSyncFile | any): ListsSyncFil
   data: remoteData?.data ?? { defaultList: [], loveList: [], tempList: [], userList: [] },
   lastModified: Number(remoteData?.lastModified) || 0,
   dislike: typeof remoteData?.dislike === 'string' ? remoteData.dislike : undefined,
+  tombstones: remoteData?.tombstones ? normalizeWebDAVTombstones(remoteData.tombstones) : undefined,
   playHistory: Array.isArray(remoteData?.playHistory) ? remoteData.playHistory : undefined,
   downloadTasks: Array.isArray(remoteData?.downloadTasks) ? remoteData.downloadTasks : undefined,
 })
@@ -330,6 +399,11 @@ export async function manualUploadSettingsAndApis() {
     toast(`上传失败: ${error.message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingResync) {
+      pendingResync = false
+      listsChanged = true
+      debouncedSync()
+    }
   }
 }
 
@@ -378,6 +452,11 @@ export async function manualDownloadSettingsAndApis() {
     toast(`下载失败: ${error.message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingResync) {
+      pendingResync = false
+      listsChanged = true
+      debouncedSync()
+    }
   }
 }
 
@@ -421,6 +500,7 @@ export async function manualUploadLists() {
       { playHistory, downloadTasks, dislike: preservedDislike },
       prevRemoteModified
     )
+    await persistListsBase(lists)
     await syncListeningArchiveViaWebDAV()
     await clearOperationQueue()
     toast('歌单上传与听歌档案同步完成！')
@@ -429,6 +509,11 @@ export async function manualUploadLists() {
     toast(`上传失败: ${error.message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingResync) {
+      pendingResync = false
+      listsChanged = true
+      debouncedSync()
+    }
   }
 }
 
@@ -466,7 +551,13 @@ export async function manualDownloadLists() {
           .filter((u) => u.list.length > 0),
       }
       const nextLists = mergeListsAdditive(localOnlyLists, remoteData.data)
-      await overwriteListFull(nextLists, true)
+      isApplyingRemote = true
+      try {
+        await overwriteListFull(nextLists, true)
+      } finally {
+        isApplyingRemote = false
+      }
+      await persistListsBase(nextLists)
       await applySyncedExtraData(remoteData)
       await syncListeningArchiveViaWebDAV()
       await clearOperationQueue()
@@ -481,6 +572,11 @@ export async function manualDownloadLists() {
     toast(`下载失败: ${error.message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingResync) {
+      pendingResync = false
+      listsChanged = true
+      debouncedSync()
+    }
   }
 }
 
@@ -516,10 +612,17 @@ export async function triggerWebDAVSync(isManual = false) {
         playHistory: localHistory,
         downloadTasks: localDownloadTasks,
       })
+      await persistListsBase(localLists)
       listsAction = 'uploaded'
     } else {
       const remoteData = normalizeRemoteListsData(JSON.parse(remoteListsContent))
-      const mergedLists = mergeListsAdditive(localLists, remoteData.data)
+      const savedBase = await loadSavedListsBase()
+      const { lists: mergedLists, tombstones: mergedTombstones } = mergeListsWithBase(
+        localLists,
+        remoteData.data,
+        savedBase,
+        remoteData.tombstones
+      )
       const mergedHistory = mergePlayHistory(localHistory, remoteData.playHistory)
       const mergedTasksForSync = mergeDownloadTasks(downloadState.tasks, remoteData.downloadTasks)
       const mergedTasksForLocal = mergeDownloadTasksForLocal(downloadState.tasks, remoteData.downloadTasks)
@@ -527,6 +630,8 @@ export async function triggerWebDAVSync(isManual = false) {
       const localOnlineCanon = canonicalOnlineListsJSON(localLists)
       const remoteOnlineCanon = canonicalOnlineListsJSON(remoteData.data)
       const mergedOnlineCanon = canonicalOnlineListsJSON(mergedLists)
+      const remoteTombstonesCanon = canonicalTombstonesJSON(remoteData.tombstones)
+      const mergedTombstonesCanon = canonicalTombstonesJSON(mergedTombstones)
 
       const localHistoryJson = JSON.stringify(localHistory)
       const remoteHistoryJson = JSON.stringify(remoteData.playHistory ?? [])
@@ -541,11 +646,17 @@ export async function triggerWebDAVSync(isManual = false) {
         mergedHistoryJson !== localHistoryJson || mergedTasksSyncJson !== localTasksSyncJson
       const needUploadRemote =
         mergedOnlineCanon !== remoteOnlineCanon ||
+        mergedTombstonesCanon !== remoteTombstonesCanon ||
         mergedHistoryJson !== remoteHistoryJson ||
         mergedTasksSyncJson !== remoteTasksSyncJson
 
       if (needApplyLocalLists) {
-        await overwriteListFull(mergedLists, true)
+        isApplyingRemote = true
+        try {
+          await overwriteListFull(mergedLists, true)
+        } finally {
+          isApplyingRemote = false
+        }
       }
       if (needApplyLocalExtra) {
         await savePlayHistory(mergedHistory)
@@ -563,12 +674,15 @@ export async function triggerWebDAVSync(isManual = false) {
             playHistory: mergedHistory,
             downloadTasks: mergedTasksForSync,
             dislike: remoteData.dislike,
+            tombstones: mergedTombstones,
           },
           remoteData.lastModified
         )
       } else {
         updateSetting({ 'sync.webdav.lastSyncTimeLists': Math.max(remoteData.lastModified, Date.now()) })
       }
+
+      await persistListsBase(mergedLists)
 
       const appliedLocal = needApplyLocalLists || needApplyLocalExtra
       if (appliedLocal && needUploadRemote) listsAction = 'merged'
@@ -601,5 +715,10 @@ export async function triggerWebDAVSync(isManual = false) {
     toast(`同步失败: ${error.message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingResync) {
+      pendingResync = false
+      listsChanged = true
+      debouncedSync()
+    }
   }
 }

@@ -10,6 +10,7 @@ import { setWySubscribedPlaylists, setWyUid } from '@/store/user/action'
 import { type ListInfoItem } from '@/store/songlist/state'
 import { formatPlayCount } from '@/utils'
 import { toast } from '@/utils/tools'
+import { clearSonglistDetailCache } from '@/core/songlist'
 import {
   clearAccountPlaylistsCache,
   fetchQQAccountPlaylists,
@@ -98,7 +99,10 @@ const PlatformAccordion = memo(
         const seq = ++reqIdRef.current
         setLoading(true)
         setErrorMsg('')
-        if (forceRefresh) clearAccountPlaylistsCache(config.source)
+        if (forceRefresh) {
+          clearAccountPlaylistsCache(config.source)
+          clearSonglistDetailCache(config.source)
+        }
 
         try {
           if (config.source === 'tx') {

@@ -5,8 +5,10 @@ import {
   AppState,
   BackHandler,
   Easing,
+  Keyboard,
   ScrollView,
   StyleSheet,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native'
@@ -25,14 +27,21 @@ import playerState from '@/store/player/state'
 import { setSearchText } from '@/core/search/search'
 import { confirmDialog, toast } from '@/utils/tools'
 import {
+  cancelSpeechRecognition,
   captureAudioSnapshot,
+  checkSpeechRecognitionAvailable,
   isAudioRecognizerAvailable,
   isInternalAudioCaptureSupportedInBinary,
   isNativeRecognizerEngineSupported,
+  isSpeechRecognitionSupportedInBinary,
+  launchSpeechRecognitionActivity,
   recognizeCurrentBufferNative,
   startAudioCapture,
+  startSpeechRecognition,
   stopAudioCapture,
+  stopSpeechRecognition,
   subscribeAudioLevel,
+  subscribeSpeechRecognitionEvent,
 } from '@/utils/nativeModules/audioRecognizer'
 import {
   disableFloatingInternalRecognizer,
@@ -50,6 +59,7 @@ import {
   recognizePcmDualEngine,
   resolvePlayableMusic,
 } from '@/core/songRecognizer/service'
+import { cleanLyricTranscript, recognizeByLyrics } from '@/core/songRecognizer/lyricSearchEngine'
 import {
   clearRecognitionHistory,
   getCachedRecognitionHistory,
@@ -62,11 +72,16 @@ import type {
   RecognitionEngineMode,
   RecognitionHistoryItem,
   RecognizedTrack,
+  RecognizerTabMode,
 } from '@/core/songRecognizer/types'
 
-type UiPhase = 'idle' | 'listening' | 'success' | 'no_match' | 'error'
+type UiPhase = 'idle' | 'listening' | 'matching' | 'success' | 'no_match' | 'error'
 
 const WAVE_WEIGHTS = [0.42, 0.72, 0.94, 0.62, 1.0, 0.68, 0.9, 0.65, 0.44]
+const TAB_OPTIONS: ReadonlyArray<{ id: RecognizerTabMode; label: string; sub: string }> = [
+  { id: 'audio', label: '原声识曲', sub: '外放 / 悬浮内录' },
+  { id: 'lyric', label: '唱词识曲', sub: '清唱 / 念歌词' },
+]
 const ENGINE_OPTIONS: ReadonlyArray<{ id: RecognitionEngineMode; label: string; desc: string }> = [
   { id: 'dual', label: '双引擎', desc: '网易云 + Shazam 并行' },
   { id: 'netease', label: '网易云', desc: '华语 / 抖音热歌更强' },
@@ -89,6 +104,13 @@ const formatRelativeTime = (ts: number): string => {
 }
 
 const getEngineBadge = (track: RecognizedTrack): string => {
+  if (track.engine === 'lyric') {
+    const hasWy = Boolean(track.wySongId || track.matchedSources?.includes('wy'))
+    const hasTx = Boolean(track.txSongMid || track.matchedSources?.includes('tx'))
+    if (hasWy && hasTx) return '网易云 · QQ 歌词双确认'
+    if (hasTx) return 'QQ 音乐歌词匹配'
+    return '网易云歌词匹配'
+  }
   if (track.wySongId && track.shazamKey) return '网易云 · Shazam 双确认'
   return track.engine === 'netease' ? '网易云曲库' : 'Shazam 曲库'
 }
@@ -98,6 +120,7 @@ export default () => {
   const activeNavId = useNavActiveId()
   const addModalRef = useRef<MusicAddModalType>(null)
 
+  const [tabMode, setTabMode] = useState<RecognizerTabMode>('audio')
   const [engineMode, setEngineMode] = useState<RecognitionEngineMode>('dual')
   const [phase, setPhase] = useState<UiPhase>('idle')
   const [stageIndex, setStageIndex] = useState(0)
@@ -112,15 +135,27 @@ export default () => {
   const [resolvingAction, setResolvingAction] = useState<string | null>(null)
   const [floatingBusy, setFloatingBusy] = useState(false)
   const [history, setHistory] = useState<RecognitionHistoryItem[]>(() => getCachedRecognitionHistory())
+  const [speechPartial, setSpeechPartial] = useState('')
+  const [manualLyricInput, setManualLyricInput] = useState('')
   const floatingState = useFloatingRecognizerState()
   const lastAppliedFloatingTsRef = useRef(0)
 
   const sessionIdRef = useRef(0)
   const isListeningRef = useRef(false)
+  const isSpeechListeningRef = useRef(false)
   const inFlightStageRef = useRef(false)
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
+  const speechClockRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const speechStartTsRef = useRef(0)
   const maxPeakRef = useRef(0)
   const playableCacheRef = useRef<Map<string, LX.Music.MusicInfoOnline>>(new Map())
+  const manualInputRef = useRef<TextInput>(null)
+  const speechPartialRef = useRef('')
+  const speechActivityFallbackRef = useRef(false)
+  const speechActivityTriedRef = useRef(false)
+  const tabModeRef = useRef<RecognizerTabMode>('audio')
+  tabModeRef.current = tabMode
+  speechPartialRef.current = speechPartial
 
   const pulse1 = useRef(new Animated.Value(0)).current
   const pulse2 = useRef(new Animated.Value(0)).current
@@ -135,6 +170,10 @@ export default () => {
       clearTimeout(timer)
     }
     timersRef.current = []
+    if (speechClockRef.current) {
+      clearInterval(speechClockRef.current)
+      speechClockRef.current = null
+    }
   }, [])
 
   const stopPulseAnimation = useCallback(() => {
@@ -178,20 +217,30 @@ export default () => {
   }, [pulse1, pulse2, pulse3, stopPulseAnimation])
 
   const stopSession = useCallback(
-    async (nextPhase?: UiPhase) => {
+    async (nextPhase?: UiPhase, modeOverride?: RecognizerTabMode) => {
       sessionIdRef.current += 1
       isListeningRef.current = false
+      isSpeechListeningRef.current = false
       inFlightStageRef.current = false
       clearScheduledTimers()
       stopPulseAnimation()
       setLevel(0)
       setLowVolumeWarn(false)
-      await stopAudioCapture().catch(() => {})
+      await Promise.all([
+        stopAudioCapture().catch(() => {}),
+        cancelSpeechRecognition().catch(() => {}),
+      ])
       if (nextPhase) {
+        const targetMode = modeOverride ?? tabModeRef.current
         setPhase(nextPhase)
         if (nextPhase === 'idle') {
-          setStatusText('点击开始听歌识曲')
-          setHintText('靠近音源效果更佳，支持 3~13 秒原生极速渐进识别')
+          if (targetMode === 'lyric') {
+            setStatusText('点击唱出或念出几句歌词')
+            setHintText('支持清唱 / 朗读歌词，免费直连网易云 + QQ 音乐全文歌词库匹配')
+          } else {
+            setStatusText('点击开始听歌识曲')
+            setHintText('靠近音源效果更佳，支持 3~13 秒原生极速渐进识别')
+          }
         }
       }
     },
@@ -231,6 +280,7 @@ export default () => {
       floatingState.lastTracks.length > 0
     ) {
       lastAppliedFloatingTsRef.current = floatingState.lastRecognizedAt
+      setTabMode('audio')
       setResults(floatingState.lastTracks)
       setSelectedIdx(0)
       setPhase('success')
@@ -276,9 +326,171 @@ export default () => {
     }
   }, [levelAnim])
 
+  const runLyricMatch = useCallback(
+    async (candidates: string[], expectedSeq?: number) => {
+      const seq = expectedSeq ?? ++sessionIdRef.current
+      isSpeechListeningRef.current = false
+      if (speechClockRef.current) {
+        clearInterval(speechClockRef.current)
+        speechClockRef.current = null
+      }
+      stopPulseAnimation()
+      setLevel(0)
+
+      const cleanedPrimary = cleanLyricTranscript(candidates[0] || '')
+      if (!cleanedPrimary) {
+        if (sessionIdRef.current !== seq) return
+        setPhase('no_match')
+        setStatusText('没有识别到有效歌词')
+        setHintText('请清晰唱出或念出 5~10 个字的歌词，或在下方直接输入半句歌词匹配')
+        return
+      }
+
+      setSpeechPartial(cleanedPrimary)
+      setManualLyricInput(cleanedPrimary)
+      setErrorMsg('')
+      setPhase('matching')
+      setStatusText('正在检索双平台歌词库…')
+      setHintText(`匹配歌词：「${cleanedPrimary}」`)
+
+      try {
+        const res = await recognizeByLyrics(candidates)
+        if (sessionIdRef.current !== seq) return
+
+        if (res.tracks.length > 0) {
+          setResults(res.tracks)
+          setSelectedIdx(0)
+          setPhase('success')
+          setStatusText('唱词匹配成功')
+          const costStr = res.elapsedMs > 0 ? ` · 耗时 ${(res.elapsedMs / 1000).toFixed(1)}s` : ''
+          const fallbackNote = res.usedFallbackSearch ? '（综合曲库兜底）' : ''
+          setHintText(`共匹配到 ${res.tracks.length} 个候选结果${fallbackNote}${costStr}`)
+          void recordRecognitionHistory(res.tracks[0])
+        } else if (res.allErrored) {
+          setPhase('error')
+          setErrorMsg(res.errors[0] || '歌词检索网络请求失败')
+          setStatusText('歌词检索连接异常')
+          setHintText('请检查网络后重试，或点下方「匹配」再次搜索')
+        } else {
+          setPhase('no_match')
+          setStatusText('未能匹配到对应歌曲')
+          setHintText('可能有错别字或词句偏短，可在下方输入框微调几个字后再点匹配')
+        }
+      } catch (err: any) {
+        if (sessionIdRef.current !== seq) return
+        setPhase('error')
+        setErrorMsg(err?.message || '歌词检索发生异常')
+        setStatusText('歌词匹配失败')
+        setHintText('请稍后重试')
+      }
+    },
+    [stopPulseAnimation]
+  )
+
+  // Subscribe to native Android SpeechRecognizer events for lyric mode
+  useEffect(() => {
+    const unsub = subscribeSpeechRecognitionEvent((ev) => {
+      if (!isSpeechListeningRef.current) return
+      const activeSeq = sessionIdRef.current
+
+      if (ev.type === 'ready') {
+        setStatusText('请开始唱出或念出歌词…')
+        setHintText('说/唱完稍微停顿即可自动搜歌，也可点圆按钮立即匹配')
+        return
+      }
+      if (ev.type === 'beginning') {
+        setStatusText('正在识别你的唱词…')
+        return
+      }
+      if (ev.type === 'rms') {
+        const nextLevel = Math.max(0, Math.min(1, Number(ev.level) || 0))
+        setLevel(nextLevel)
+        Animated.timing(levelAnim, {
+          toValue: 1 + nextLevel * 0.16,
+          duration: 85,
+          useNativeDriver: true,
+        }).start()
+        return
+      }
+      if (ev.type === 'partial') {
+        if (ev.text) {
+          setSpeechPartial(ev.text)
+          setStatusText('已捕捉到歌词，继续唱或点击完成…')
+        }
+        return
+      }
+      if (ev.type === 'end') {
+        setStatusText('正在整理唱词结果…')
+        return
+      }
+      if (ev.type === 'result') {
+        const candidates =
+          Array.isArray(ev.candidates) && ev.candidates.length > 0
+            ? ev.candidates
+            : ev.text
+              ? [ev.text]
+              : []
+        void runLyricMatch(candidates, activeSeq)
+        return
+      }
+      if (ev.type === 'error') {
+        isSpeechListeningRef.current = false
+        if (speechClockRef.current) {
+          clearInterval(speechClockRef.current)
+          speechClockRef.current = null
+        }
+        stopPulseAnimation()
+        setLevel(0)
+
+        // Domestic Android ROM fallback: if background RecognitionService binding fails at runtime
+        // (ERROR_CLIENT=5 / ERROR_SERVER=4 / ERROR_INSUFFICIENT_PERMISSIONS=9) and system speech dialog exists,
+        // seamlessly fall back to system speech activity once.
+        if (
+          (ev.code === 5 || ev.code === 4 || ev.code === 9) &&
+          speechActivityFallbackRef.current &&
+          !speechActivityTriedRef.current
+        ) {
+          speechActivityTriedRef.current = true
+          setPhase('listening')
+          setStatusText('正在切换系统语音识词…')
+          setHintText('请在弹出的系统语音框中唱出或念出几句歌词')
+          void launchSpeechRecognitionActivity('zh-CN')
+            .then((res) => {
+              if (sessionIdRef.current !== activeSeq) return
+              if (res.cancelled || (!res.text && !res.candidates?.length)) {
+                setPhase('idle')
+                setStatusText('点击唱出或念出几句歌词')
+                setHintText('支持清唱 / 朗读歌词，免费直连网易云 + QQ 音乐全文歌词库匹配')
+                return
+              }
+              const candidates =
+                res.candidates && res.candidates.length > 0 ? res.candidates : [res.text]
+              void runLyricMatch(candidates, activeSeq)
+            })
+            .catch((err: any) => {
+              if (sessionIdRef.current !== activeSeq) return
+              setPhase('error')
+              setStatusText('未能听清歌词')
+              setErrorMsg(err?.message || ev.message || '可直接在下方输入半句歌词搜索')
+              setHintText('也可以直接在下方输入或用输入法语音键入半句歌词')
+            })
+          return
+        }
+
+        setPhase('no_match')
+        setStatusText('未能听清歌词')
+        setErrorMsg(ev.message || '请靠近麦克风清晰唱出或念出几句歌词再试')
+        setHintText('也可以直接在下方输入或用输入法语音键入半句歌词')
+      }
+    })
+    return () => {
+      unsub()
+    }
+  }, [levelAnim, runLyricMatch, stopPulseAnimation])
+
   // Always release microphone when leaving this page or unmounting
   useEffect(() => {
-    if (activeNavId !== 'nav_song_recognizer' && isListeningRef.current) {
+    if (activeNavId !== 'nav_song_recognizer' && (isListeningRef.current || isSpeechListeningRef.current)) {
       void stopSession('idle')
     }
   }, [activeNavId, stopSession])
@@ -292,7 +504,7 @@ export default () => {
   useEffect(() => {
     const onBack = () => {
       if (activeNavId !== 'nav_song_recognizer') return false
-      if (isListeningRef.current) {
+      if (isListeningRef.current || isSpeechListeningRef.current) {
         void stopSession('idle')
         return true
       }
@@ -461,16 +673,160 @@ export default () => {
     })
   }, [engineMode, startPulseAnimation, stopSession])
 
+  const startLyricVoiceSession = useCallback(async () => {
+    Keyboard.dismiss()
+    if (playerState.isPlay) {
+      void pause()
+    }
+
+    await stopSession()
+    const seq = ++sessionIdRef.current
+    setErrorMsg('')
+    setResults([])
+    setSelectedIdx(0)
+    setSpeechPartial('')
+    setElapsedMs(0)
+
+    if (!isSpeechRecognitionSupportedInBinary()) {
+      setPhase('error')
+      setStatusText('当前安装包暂不支持语音识词')
+      setErrorMsg('请更新至最新版本，或先在下方直接输入半句歌词搜索')
+      return
+    }
+
+    let caps: { available: boolean; activityFallback: boolean } = {
+      available: true,
+      activityFallback: false,
+    }
+    try {
+      caps = await checkSpeechRecognitionAvailable()
+    } catch {
+      // Proceed and let startSpeechRecognition handle fallback cleanly
+    }
+    if (sessionIdRef.current !== seq) return
+    speechActivityFallbackRef.current = Boolean(caps.activityFallback)
+    speechActivityTriedRef.current = false
+
+    if (!caps.available && caps.activityFallback) {
+      setPhase('listening')
+      setStatusText('正在唤起系统语音识词…')
+      setHintText('请在弹出的系统语音框中唱出或念出几句歌词')
+      try {
+        const res = await launchSpeechRecognitionActivity('zh-CN')
+        if (sessionIdRef.current !== seq) return
+        if (res.cancelled || (!res.text && !res.candidates?.length)) {
+          setPhase('idle')
+          setStatusText('点击唱出或念出几句歌词')
+          setHintText('支持清唱 / 朗读歌词，免费直连网易云 + QQ 音乐全文歌词库匹配')
+          return
+        }
+        const candidates =
+          res.candidates && res.candidates.length > 0 ? res.candidates : [res.text]
+        await runLyricMatch(candidates, seq)
+      } catch (err: any) {
+        if (sessionIdRef.current !== seq) return
+        setPhase('error')
+        setStatusText('无法唤起系统语音')
+        setErrorMsg(err?.message || '可直接在下方输入半句歌词或用输入法语音搜索')
+      }
+      return
+    }
+
+    if (!caps.available) {
+      setPhase('error')
+      setStatusText('当前系统未安装语音识别引擎')
+      setErrorMsg('手机未启用系统语音服务，你可以直接在下方输入半句歌词，或用键盘自带语音键入搜歌')
+      setTimeout(() => {
+        manualInputRef.current?.focus()
+      }, 150)
+      return
+    }
+
+    setPhase('listening')
+    setStatusText('正在准备麦克风…')
+    setHintText('请对着手机清晰唱出或念出 5~10 个字的歌词')
+    isSpeechListeningRef.current = true
+    speechStartTsRef.current = Date.now()
+    speechClockRef.current = setInterval(() => {
+      if (isSpeechListeningRef.current) {
+        setElapsedMs(Date.now() - speechStartTsRef.current)
+      }
+    }, 120)
+    startPulseAnimation()
+
+    try {
+      await startSpeechRecognition('zh-CN')
+    } catch (err: any) {
+      if (sessionIdRef.current !== seq) return
+      isSpeechListeningRef.current = false
+      clearScheduledTimers()
+      stopPulseAnimation()
+      setLevel(0)
+      setPhase('error')
+      setStatusText('启动语音识词失败')
+      setErrorMsg(err?.message || '可直接在下方输入半句歌词搜索')
+    }
+  }, [clearScheduledTimers, runLyricMatch, startPulseAnimation, stopPulseAnimation, stopSession])
+
+  const handleManualLyricSearch = useCallback(() => {
+    Keyboard.dismiss()
+    const cleaned = cleanLyricTranscript(manualLyricInput)
+    if (!cleaned) {
+      toast('请先输入至少 2 个字的歌词片段')
+      return
+    }
+    void stopSession().then(() => {
+      void runLyricMatch([cleaned])
+    })
+  }, [manualLyricInput, runLyricMatch, stopSession])
+
+  const handleSwitchTabMode = useCallback(
+    (nextMode: RecognizerTabMode) => {
+      if (nextMode === tabMode) return
+      Keyboard.dismiss()
+      setTabMode(nextMode)
+      setErrorMsg('')
+      setSpeechPartial('')
+      setResults([])
+      setSelectedIdx(0)
+      void stopSession('idle', nextMode)
+    },
+    [stopSession, tabMode]
+  )
+
   const handleToggleListen = useCallback(() => {
+    if (tabMode === 'lyric') {
+      if (phase === 'matching') return
+      if (isSpeechListeningRef.current) {
+        const activeSeq = sessionIdRef.current
+        setStatusText('正在整理唱词并匹配…')
+        void stopSpeechRecognition().then((stopped) => {
+          if (sessionIdRef.current !== activeSeq || !isSpeechListeningRef.current) return
+          if (!stopped) {
+            const partial = cleanLyricTranscript(speechPartialRef.current)
+            if (partial) {
+              void runLyricMatch([partial], activeSeq)
+            } else {
+              void stopSession('no_match', 'lyric')
+              setStatusText('没有识别到有效歌词')
+              setHintText('请靠近麦克风清晰唱出或念出几句歌词，或直接在下方输入歌词')
+            }
+          }
+        })
+      } else {
+        void startLyricVoiceSession()
+      }
+      return
+    }
     if (isListeningRef.current) {
       void stopSession('idle')
     } else {
       void startSession()
     }
-  }, [startSession, stopSession])
+  }, [phase, runLyricMatch, startLyricVoiceSession, startSession, stopSession, tabMode])
 
   const getOrResolvePlayable = useCallback(async (track: RecognizedTrack) => {
-    const cacheKey = `${track.id}_${track.wySongId || ''}`
+    const cacheKey = `${track.id}_${track.wySongId || ''}_${track.txSongMid || ''}`
     const cached = playableCacheRef.current.get(cacheKey)
     if (cached) return cached
     const matched = await resolvePlayableMusic(track)
@@ -642,34 +998,74 @@ export default () => {
 
   return (
     <>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.page}>
-        {/* 引擎切换胶囊 */}
-        <View style={[styles.modeBar, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
-          {ENGINE_OPTIONS.map((opt) => {
-            const active = engineMode === opt.id
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.page}
+      >
+        {/* 顶层识曲模式切换：原声识曲 / 唱词识曲 */}
+        <View style={[styles.topTabBar, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+          {TAB_OPTIONS.map((opt) => {
+            const active = tabMode === opt.id
             return (
               <TouchableOpacity
                 key={opt.id}
-                disabled={phase === 'listening'}
-                onPress={() => setEngineMode(opt.id)}
+                activeOpacity={0.85}
+                onPress={() => handleSwitchTabMode(opt.id)}
                 hitSlop={HIT_SLOP}
                 style={[
-                  styles.modeChip,
+                  styles.topTabChip,
                   active && { backgroundColor: c.accent },
-                  phase === 'listening' && !active && { opacity: 0.45 },
                 ]}
               >
                 <Text
-                  size={12}
+                  size={13}
                   color={active ? c.onAccent : c.text}
-                  style={{ fontWeight: active ? '700' : '500' }}
+                  style={{ fontWeight: active ? '700' : '600' }}
                 >
                   {opt.label}
+                </Text>
+                <Text
+                  size={10}
+                  color={active ? c.onAccent : c.muted}
+                  style={{ opacity: active ? 0.88 : 0.85 }}
+                >
+                  {opt.sub}
                 </Text>
               </TouchableOpacity>
             )
           })}
         </View>
+
+        {/* 原声识曲子引擎切换胶囊 */}
+        {tabMode === 'audio' ? (
+          <View style={[styles.modeBar, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+            {ENGINE_OPTIONS.map((opt) => {
+              const active = engineMode === opt.id
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  disabled={phase === 'listening'}
+                  onPress={() => setEngineMode(opt.id)}
+                  hitSlop={HIT_SLOP}
+                  style={[
+                    styles.modeChip,
+                    active && { backgroundColor: c.accent },
+                    phase === 'listening' && !active && { opacity: 0.45 },
+                  ]}
+                >
+                  <Text
+                    size={12}
+                    color={active ? c.onAccent : c.text}
+                    style={{ fontWeight: active ? '700' : '500' }}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        ) : null}
 
         {/* 核心声波识别雷达舞台 */}
         <View style={[styles.stageCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
@@ -685,28 +1081,50 @@ export default () => {
             <Animated.View style={{ transform: [{ scale: levelAnim }] }}>
               <TouchableOpacity
                 activeOpacity={0.85}
+                disabled={phase === 'matching'}
                 accessibilityRole="button"
-                accessibilityLabel={phase === 'listening' ? '停止听歌识曲' : '开始听歌识曲'}
+                accessibilityLabel={
+                  tabMode === 'lyric'
+                    ? phase === 'listening'
+                      ? '完成唱词匹配'
+                      : '开始唱词识曲'
+                    : phase === 'listening'
+                      ? '停止听歌识曲'
+                      : '开始听歌识曲'
+                }
                 onPress={handleToggleListen}
                 style={[
                   styles.radarButton,
                   {
-                    backgroundColor: phase === 'listening' ? c.accent : c.accentSoft,
+                    backgroundColor:
+                      phase === 'listening' || phase === 'matching' ? c.accent : c.accentSoft,
                     borderColor: c.accent,
                   },
                 ]}
               >
-                <SvgIcon
-                  name="mic-wave"
-                  size={42}
-                  color={phase === 'listening' ? c.onAccent : c.accent}
-                />
+                {phase === 'matching' ? (
+                  <ActivityIndicator size="large" color={c.onAccent} />
+                ) : (
+                  <SvgIcon
+                    name="mic-wave"
+                    size={42}
+                    color={phase === 'listening' ? c.onAccent : c.accent}
+                  />
+                )}
                 <Text
                   size={12}
-                  color={phase === 'listening' ? c.onAccent : c.accent}
+                  color={phase === 'listening' || phase === 'matching' ? c.onAccent : c.accent}
                   style={{ fontWeight: '700', marginTop: 4 }}
                 >
-                  {phase === 'listening' ? '点击停止' : '点击识曲'}
+                  {phase === 'matching'
+                    ? '匹配中…'
+                    : tabMode === 'lyric'
+                      ? phase === 'listening'
+                        ? '完成匹配'
+                        : '点击唱词'
+                      : phase === 'listening'
+                        ? '点击停止'
+                        : '点击识曲'}
                 </Text>
               </TouchableOpacity>
             </Animated.View>
@@ -735,6 +1153,28 @@ export default () => {
             })}
           </View>
 
+          {/* 唱词模式实时识别字幕条 */}
+          {tabMode === 'lyric' && (speechPartial || phase === 'listening') ? (
+            <View
+              style={[
+                styles.transcriptPill,
+                {
+                  backgroundColor: c.card,
+                  borderColor: phase === 'listening' ? c.accent : c.line,
+                },
+              ]}
+            >
+              <Text
+                size={13}
+                color={speechPartial ? c.text : c.muted}
+                style={{ fontWeight: speechPartial ? '600' : '400', textAlign: 'center', lineHeight: 19 }}
+                numberOfLines={3}
+              >
+                {speechPartial ? `“${speechPartial}”` : '正在聆听你唱出的歌词…'}
+              </Text>
+            </View>
+          ) : null}
+
           {/* 状态与阶段提示 */}
           <Text size={16} color={c.text} style={{ fontWeight: '700', textAlign: 'center' }}>
             {statusText}
@@ -750,7 +1190,7 @@ export default () => {
               : errorMsg || hintText}
           </Text>
 
-          {phase === 'listening' ? (
+          {tabMode === 'audio' && phase === 'listening' ? (
             <View style={styles.stageDotsRow}>
               {RECOGNITION_STAGE_MS.map((ms, idx) => {
                 const done = stageIndex > idx
@@ -769,144 +1209,49 @@ export default () => {
                 )
               })}
             </View>
+          ) : tabMode === 'lyric' && phase === 'listening' ? (
+            <TouchableOpacity
+              onPress={() => {
+                void stopSession('idle', 'lyric')
+              }}
+              hitSlop={HIT_SLOP}
+              style={[styles.retrySecondaryBtn, { backgroundColor: c.card }]}
+            >
+              <Text size={12} color={c.muted} style={{ fontWeight: '600' }}>
+                取消录音
+              </Text>
+            </TouchableOpacity>
           ) : phase === 'no_match' || phase === 'error' ? (
-            <TouchableOpacity
-              onPress={() => {
-                void startSession()
-              }}
-              style={[styles.retryBtn, { backgroundColor: c.accent }]}
-            >
-              <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
-                再试一次
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {/* 刷短视频专用：手机内录悬浮球识曲卡片 */}
-        <View style={[styles.floatingCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
-          <View style={styles.floatingHead}>
-            <View style={[styles.floatingIconWrap, { backgroundColor: c.accentSoft }]}>
-              <SvgIcon name="landscape-immersion" size={20} color={c.accent} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text size={15} color={c.text} style={{ fontWeight: '700' }}>
-                  悬浮内录识曲
+            <View style={styles.retryRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  if (tabMode === 'lyric') {
+                    void startLyricVoiceSession()
+                  } else {
+                    void startSession()
+                  }
+                }}
+                style={[styles.retryBtn, { backgroundColor: c.accent }]}
+              >
+                <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
+                  再试一次
                 </Text>
-                <View
-                  style={[
-                    styles.floatingStatusPill,
-                    {
-                      backgroundColor: isFloatingRunning
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : c.card,
-                    },
-                  ]}
+              </TouchableOpacity>
+              {tabMode === 'audio' && phase === 'no_match' ? (
+                <TouchableOpacity
+                  onPress={() => handleSwitchTabMode('lyric')}
+                  style={[styles.retrySecondaryBtn, { backgroundColor: c.accentSoft }]}
                 >
-                  <View
-                    style={[
-                      styles.floatingDot,
-                      {
-                        backgroundColor: isFloatingRunning ? '#10B981' : c.muted,
-                      },
-                    ]}
-                  />
-                  <Text
-                    size={10}
-                    color={isFloatingRunning ? '#10B981' : c.muted}
-                    style={{ fontWeight: '600' }}
-                  >
-                    {floatingState.isListening
-                      ? floatingState.captureSource === 'mic'
-                        ? '外放识别中'
-                        : '内录识别中'
-                      : isFloatingRunning
-                        ? floatingState.micOnlyMode
-                          ? '外放运行中'
-                          : '内录运行中'
-                        : '刷短视频专用'}
+                  <Text size={13} color={c.accent} style={{ fontWeight: '700' }}>
+                    改用唱词识曲
                   </Text>
-                </View>
-              </View>
-              <Text size={11} color={c.muted} numberOfLines={2}>
-                后台原生全速识曲，刷抖音 / B 站 / 小红书戴耳机点悬浮球秒出结果，限制内录应用自动切外放
-              </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
-          </View>
-
-          {floatingState.statusMessage ? (
-            <Text size={11} color={c.accent} numberOfLines={2} style={{ marginTop: -2 }}>
-              {floatingState.statusMessage}
-            </Text>
           ) : null}
-
-          <View style={styles.floatingBtnRow}>
-            <TouchableOpacity
-              activeOpacity={0.84}
-              disabled={floatingBusy}
-              onPress={() => {
-                void handleToggleFloatingInternal()
-              }}
-              style={[
-                styles.floatingPrimaryBtn,
-                {
-                  backgroundColor: isFloatingRunning ? c.card : c.accent,
-                  borderColor: isFloatingRunning ? c.line : c.accent,
-                },
-              ]}
-            >
-              {floatingBusy ? (
-                <ActivityIndicator
-                  size="small"
-                  color={isFloatingRunning ? c.text : c.onAccent}
-                />
-              ) : (
-                <Text
-                  size={13}
-                  color={isFloatingRunning ? c.text : c.onAccent}
-                  style={{ fontWeight: '700' }}
-                >
-                  {isFloatingRunning ? '关闭悬浮识曲球' : '开启悬浮内录识曲'}
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            {isFloatingRunning ? (
-              <TouchableOpacity
-                activeOpacity={0.84}
-                disabled={floatingState.isListening}
-                onPress={() => {
-                  void startFloatingRecognition()
-                }}
-                style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
-              >
-                <Text size={13} color={c.accent} style={{ fontWeight: '700' }}>
-                  {floatingState.isListening ? '识别中…' : '立即识曲'}
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                activeOpacity={0.84}
-                disabled={floatingBusy}
-                onPress={() => {
-                  void handleStartFloatingMicOnly()
-                }}
-                style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
-              >
-                <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
-                  外放悬浮球
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <Text size={10} color={c.muted} style={{ lineHeight: 15 }}>
-            Android 14+ 默认全屏内录；若目标应用主动禁止系统内录，悬浮球将在 1.8 秒后自动切换外放麦克风拾音。
-          </Text>
         </View>
 
-        {/* 识别结果高亮卡片 */}
+        {/* 识别结果高亮卡片（紧贴舞台卡下方，识别成功第一时间展示） */}
         {selectedTrack ? (
           <View style={[styles.resultCard, { backgroundColor: c.glass, borderColor: c.accent }]}>
             <View style={styles.resultTopRow}>
@@ -1049,7 +1394,11 @@ export default () => {
                           numberOfLines={1}
                         >
                           {item.title}
-                          {item.album ? ` · ${item.album}` : ''}
+                          {item.artist && item.artist !== '未知歌手'
+                            ? ` · ${item.artist}`
+                            : item.album
+                              ? ` · ${item.album}`
+                              : ''}
                         </Text>
                       </TouchableOpacity>
                     )
@@ -1058,6 +1407,178 @@ export default () => {
               </View>
             ) : null}
           </View>
+        ) : null}
+
+        {/* 唱词模式：识别微调 / 手动输入半句歌词匹配卡片 */}
+        {tabMode === 'lyric' ? (
+          <View style={[styles.manualLyricCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+            <Text size={12} color={c.muted} style={{ fontWeight: '600' }}>
+              歌词微调 / 文字搜歌（可修改错字，或用键盘语音键入）
+            </Text>
+            <View style={styles.manualLyricRow}>
+              <View style={[styles.manualInputWrap, { backgroundColor: c.card, borderColor: c.line }]}>
+                <TextInput
+                  ref={manualInputRef}
+                  value={manualLyricInput}
+                  onChangeText={setManualLyricInput}
+                  placeholder="输入或修正半句歌词，如：当困难来临的时候"
+                  placeholderTextColor={c.muted}
+                  returnKeyType="search"
+                  onSubmitEditing={handleManualLyricSearch}
+                  style={[styles.manualInput, { color: c.text }]}
+                />
+                {manualLyricInput.length > 0 ? (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="清空歌词输入"
+                    onPress={() => setManualLyricInput('')}
+                    hitSlop={HIT_SLOP}
+                    style={styles.manualClearBtn}
+                  >
+                    <Icon name="close" size={12} color={c.muted} />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={phase === 'matching'}
+                onPress={handleManualLyricSearch}
+                style={[
+                  styles.manualSearchBtn,
+                  { backgroundColor: c.accent, opacity: phase === 'matching' ? 0.6 : 1 },
+                ]}
+              >
+                <Text size={13} color={c.onAccent} style={{ fontWeight: '700' }}>
+                  匹配
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+
+        {/* 刷短视频专用：手机内录悬浮球识曲卡片（原声模式显示） */}
+        {tabMode === 'audio' ? (
+        <View style={[styles.floatingCard, { backgroundColor: c.glass, borderColor: c.glassLine }]}>
+          <View style={styles.floatingHead}>
+            <View style={[styles.floatingIconWrap, { backgroundColor: c.accentSoft }]}>
+              <SvgIcon name="landscape-immersion" size={20} color={c.accent} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text size={15} color={c.text} style={{ fontWeight: '700' }}>
+                  悬浮内录识曲
+                </Text>
+                <View
+                  style={[
+                    styles.floatingStatusPill,
+                    {
+                      backgroundColor: isFloatingRunning
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : c.card,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.floatingDot,
+                      {
+                        backgroundColor: isFloatingRunning ? '#10B981' : c.muted,
+                      },
+                    ]}
+                  />
+                  <Text
+                    size={10}
+                    color={isFloatingRunning ? '#10B981' : c.muted}
+                    style={{ fontWeight: '600' }}
+                  >
+                    {floatingState.isListening
+                      ? floatingState.captureSource === 'mic'
+                        ? '外放识别中'
+                        : '内录识别中'
+                      : isFloatingRunning
+                        ? floatingState.micOnlyMode
+                          ? '外放运行中'
+                          : '内录运行中'
+                        : '刷短视频专用'}
+                  </Text>
+                </View>
+              </View>
+              <Text size={11} color={c.muted} numberOfLines={2}>
+                后台原生全速识曲，刷抖音 / B 站 / 小红书戴耳机点悬浮球秒出结果，限制内录应用自动切外放
+              </Text>
+            </View>
+          </View>
+
+          {floatingState.statusMessage ? (
+            <Text size={11} color={c.accent} numberOfLines={2} style={{ marginTop: -2 }}>
+              {floatingState.statusMessage}
+            </Text>
+          ) : null}
+
+          <View style={styles.floatingBtnRow}>
+            <TouchableOpacity
+              activeOpacity={0.84}
+              disabled={floatingBusy}
+              onPress={() => {
+                void handleToggleFloatingInternal()
+              }}
+              style={[
+                styles.floatingPrimaryBtn,
+                {
+                  backgroundColor: isFloatingRunning ? c.card : c.accent,
+                  borderColor: isFloatingRunning ? c.line : c.accent,
+                },
+              ]}
+            >
+              {floatingBusy ? (
+                <ActivityIndicator
+                  size="small"
+                  color={isFloatingRunning ? c.text : c.onAccent}
+                />
+              ) : (
+                <Text
+                  size={13}
+                  color={isFloatingRunning ? c.text : c.onAccent}
+                  style={{ fontWeight: '700' }}
+                >
+                  {isFloatingRunning ? '关闭悬浮识曲球' : '开启悬浮内录识曲'}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            {isFloatingRunning ? (
+              <TouchableOpacity
+                activeOpacity={0.84}
+                disabled={floatingState.isListening}
+                onPress={() => {
+                  void startFloatingRecognition()
+                }}
+                style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
+              >
+                <Text size={13} color={c.accent} style={{ fontWeight: '700' }}>
+                  {floatingState.isListening ? '识别中…' : '立即识曲'}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                activeOpacity={0.84}
+                disabled={floatingBusy}
+                onPress={() => {
+                  void handleStartFloatingMicOnly()
+                }}
+                style={[styles.floatingSecondaryBtn, { backgroundColor: c.accentSoft }]}
+              >
+                <Text size={12} color={c.accent} style={{ fontWeight: '700' }}>
+                  外放悬浮球
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <Text size={10} color={c.muted} style={{ lineHeight: 15 }}>
+            Android 14+ 默认全屏内录；若目标应用主动禁止系统内录，悬浮球将在 1.8 秒后自动切换外放麦克风拾音。
+          </Text>
+        </View>
         ) : null}
 
         {/* 识曲历史记录 */}
@@ -1152,6 +1673,21 @@ const styles = StyleSheet.create({
     paddingBottom: 42,
     gap: 14,
   },
+  topTabBar: {
+    flexDirection: 'row',
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 4,
+    gap: 6,
+  },
+  topTabChip: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
   modeBar: {
     flexDirection: 'row',
     borderRadius: 16,
@@ -1223,13 +1759,73 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: 4,
   },
+  retryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
   retryBtn: {
     minHeight: 42,
-    paddingHorizontal: 26,
+    paddingHorizontal: 24,
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+  },
+  retrySecondaryBtn: {
+    minHeight: 42,
+    paddingHorizontal: 18,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transcriptPill: {
+    alignSelf: 'stretch',
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginHorizontal: 4,
+  },
+  manualLyricCard: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 10,
+  },
+  manualLyricRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  manualInputWrap: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 12,
+    paddingRight: 6,
+  },
+  manualInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 8,
+  },
+  manualClearBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  manualSearchBtn: {
+    minHeight: 42,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   resultCard: {
     borderRadius: 20,

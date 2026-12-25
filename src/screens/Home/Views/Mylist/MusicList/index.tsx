@@ -239,6 +239,7 @@ export default () => {
         <MusicReorderView
           listId={reorderTarget.listId}
           focusMusicId={reorderTarget.focusMusicId}
+          onSaved={() => listRef.current?.scrollToTop(false)}
           onClose={() => setReorderTarget(null)}
         />
       ) : null}

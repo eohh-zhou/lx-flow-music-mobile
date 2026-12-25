@@ -1,6 +1,6 @@
-import { createList, setTempList } from '@/core/list'
+import { createList, setTempList, updateUserList } from '@/core/list'
 import { playList } from '@/core/player/player'
-import { getListDetail, getListDetailAll } from '@/core/songlist'
+import { clearSonglistDetailCache, getListDetail, getListDetailAll } from '@/core/songlist'
 import { LIST_IDS } from '@/config/constant'
 import listState from '@/store/list/state'
 import syncSourceList from '@/core/syncSourceList'
@@ -8,6 +8,34 @@ import { confirmDialog, toMD5, toast } from '@/utils/tools'
 import { type Source } from '@/store/songlist/state'
 
 const getListId = (id: string, source: LX.OnlineSource) => `${source}__${id}`
+
+export const findExistingCollectedList = (
+  userLists: LX.List.UserListInfo[],
+  id: string,
+  source: LX.OnlineSource,
+  name: string,
+  expectedId: string
+): LX.List.UserListInfo | undefined => {
+  const prefixedId = getListId(id, source)
+  const rawId = String(id).trim()
+  const trimmedName = String(name ?? '').trim()
+
+  return (
+    userLists.find((l) => l.id === expectedId) ??
+    userLists.find(
+      (l) =>
+        l.source === source &&
+        (String(l.sourceListId ?? '').trim() === rawId ||
+          String(l.sourceListId ?? '').trim() === prefixedId)
+    ) ??
+    userLists.find((l) => String(l.sourceListId ?? '').trim() === prefixedId) ??
+    (trimmedName
+      ? userLists.find(
+          (l) => String(l.name ?? '').trim() === trimmedName && (!l.source || l.source === source)
+        )
+      : undefined)
+  )
+}
 
 export const handlePlay = async (
   id: string,
@@ -38,8 +66,9 @@ export const handlePlay = async (
 
 export const handleCollect = async (id: string, source: Source, name: string) => {
   const listId = getListId(id, source)
+  const expectedId = `${source}_${toMD5(listId)}`
 
-  const targetList = listState.userList.find((l) => l.sourceListId == listId)
+  const targetList = findExistingCollectedList(listState.userList, id, source, name, expectedId)
   if (targetList) {
     const confirm = await confirmDialog({
       message: global.i18n.t('duplicate_list_tip', { name: targetList.name }),
@@ -47,17 +76,37 @@ export const handleCollect = async (id: string, source: Source, name: string) =>
       confirmButtonText: global.i18n.t('confirm_button_text'),
     })
     if (!confirm) return
-    void syncSourceList(targetList)
+
+    const updatedInfo: LX.List.UserListInfo = {
+      ...targetList,
+      source,
+      sourceListId: String(id),
+    }
+    if (targetList.source !== source || String(targetList.sourceListId ?? '') !== String(id)) {
+      await updateUserList([updatedInfo])
+    }
+
+    try {
+      await syncSourceList(updatedInfo)
+      toast(global.i18n.t('list_update_success', { name: updatedInfo.name }))
+    } catch {
+      toast(global.i18n.t('list_update_error', { name: updatedInfo.name }))
+    }
     return
   }
 
-  const list = await getListDetailAll(source, id)
-  await createList({
-    name,
-    id: `${source}_${toMD5(listId)}`,
-    list,
-    source,
-    sourceListId: id,
-  })
-  toast(global.i18n.t('collect_success'))
+  try {
+    clearSonglistDetailCache(source, String(id))
+    const list = await getListDetailAll(source, id, true)
+    await createList({
+      name,
+      id: expectedId,
+      list,
+      source,
+      sourceListId: String(id),
+    })
+    toast(global.i18n.t('collect_success'))
+  } catch {
+    toast(global.i18n.t('list_update_error', { name }))
+  }
 }

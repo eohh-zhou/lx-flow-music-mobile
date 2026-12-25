@@ -1,5 +1,6 @@
-export type RecognitionEngineId = 'netease' | 'shazam'
+export type RecognitionEngineId = 'netease' | 'shazam' | 'lyric'
 export type RecognitionEngineMode = 'dual' | 'netease' | 'shazam'
+export type RecognizerTabMode = 'audio' | 'lyric'
 
 export interface RecognizedTrack {
   id: string
@@ -14,7 +15,9 @@ export interface RecognizedTrack {
   engine: RecognitionEngineId
   score: number
   wySongId?: string
+  txSongMid?: string
   shazamKey?: string
+  matchedSources?: Array<'wy' | 'tx'>
   recognizedAt: number
 }
 

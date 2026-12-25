@@ -13,6 +13,7 @@ import {
 } from '@/utils/tools'
 import { getAppCacheSize, clearAppCache } from '@/utils/nativeModules/cache'
 import { getCacheSize, clearCache } from '@/plugins/player/utils'
+import { clearAudioCacheIndex } from '@/core/music/audioCacheIndex'
 import { sizeFormate } from '@/utils'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
@@ -44,6 +45,7 @@ export default memo(() => {
       void Promise.all([
         clearAppCache(),
         clearCache(),
+        clearAudioCacheIndex(),
         clearMusicUrl(),
         resetNotificationPermissionCheck(),
         resetIgnoringBatteryOptimizationCheck(),

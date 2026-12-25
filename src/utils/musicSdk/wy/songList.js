@@ -117,15 +117,21 @@ export default {
     let limit = 1000
     let rangeStart = (page - 1) * limit
     let list
-    if (body.playlist.trackIds.length == body.privileges.length) {
+    const tracks = Array.isArray(body.playlist.tracks) ? body.playlist.tracks : []
+    const privileges = Array.isArray(body.privileges) ? body.privileges : []
+    const trackIds = body.playlist.trackIds
+    const hasCompleteTracks =
+      page === 1 &&
+      tracks.length === trackIds.length &&
+      privileges.length === trackIds.length
+    if (hasCompleteTracks) {
       list = this.filterListDetail(body)
     } else {
       try {
-        list = (
-          await musicDetailApi.getList(
-            body.playlist.trackIds.slice(rangeStart, limit * page).map((trackId) => trackId.id)
-          )
-        ).list
+        const pageTrackIds = trackIds
+          .slice(rangeStart, limit * page)
+          .map((trackId) => trackId.id)
+        list = pageTrackIds.length ? (await musicDetailApi.getList(pageTrackIds)).list : []
       } catch (err) {
         console.log(err)
         if (err.message == 'try max num') {

@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -13,11 +14,16 @@ import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.util.Base64;
 import android.util.Log;
 
@@ -59,7 +65,9 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
   private static final String EVENT_PROJECTION_STATE = "audioRecognizerProjectionState";
   private static final String EVENT_NATIVE_RESULT = "audioRecognizerNativeResult";
   private static final String EVENT_FLOATING_STATE = "audioRecognizerFloatingState";
+  private static final String EVENT_SPEECH = "audioRecognizerSpeechEvent";
   private static final int REQUEST_MEDIA_PROJECTION = 49103;
+  private static final int REQUEST_SPEECH_ACTIVITY = 49104;
 
   private static final int TARGET_SAMPLE_RATE = 16000;
   private static final int MAX_DURATION_SECONDS = 20;
@@ -106,6 +114,19 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
   private long lastNativeRecognizedAt = 0L;
   private String lastNativeCaptureSource = "internal";
   private long lastNativeElapsedMs = 0L;
+
+  // Native Android SpeechRecognizer state for lyric/singing recognition (all SpeechRecognizer API calls stay on mainHandler)
+  private final AtomicInteger speechSessionSeq = new AtomicInteger(0);
+  private final Object speechActivityLock = new Object();
+  private SpeechRecognizer speechRecognizer = null;
+  private volatile boolean speechListening = false;
+  private volatile String lastSpeechPartialText = "";
+  private volatile String bestSpeechPartialText = "";
+  private final List<String> lastSpeechPartialCandidates = new ArrayList<>();
+  private final List<String> bestSpeechPartialCandidates = new ArrayList<>();
+  private long lastSpeechRmsEmitMs = 0L;
+  private Runnable speechStopTimeoutTask = null;
+  private Promise pendingSpeechActivityPromise = null;
 
   /**
    * Stateful anti-aliased mono downsampler from any hardware AudioRecord format
@@ -229,6 +250,33 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
   private final ActivityEventListener activityEventListener = new BaseActivityEventListener() {
     @Override
     public void onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
+      if (requestCode == REQUEST_SPEECH_ACTIVITY) {
+        WritableMap map = Arguments.createMap();
+        WritableArray candidatesArr = Arguments.createArray();
+        String bestText = "";
+        if (resultCode == Activity.RESULT_OK && data != null) {
+          ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+          if (matches != null) {
+            for (String item : matches) {
+              if (item == null) continue;
+              String trimmed = item.trim();
+              if (trimmed.isEmpty()) continue;
+              if (bestText.isEmpty()) bestText = trimmed;
+              candidatesArr.pushString(trimmed);
+            }
+          }
+          map.putBoolean("cancelled", false);
+          map.putString("text", bestText);
+          map.putArray("candidates", candidatesArr);
+        } else {
+          map.putBoolean("cancelled", true);
+          map.putString("text", "");
+          map.putArray("candidates", candidatesArr);
+        }
+        resolvePendingSpeechActivity(map);
+        return;
+      }
+
       if (requestCode != REQUEST_MEDIA_PROJECTION) return;
       if (resultCode != Activity.RESULT_OK || data == null) {
         WritableMap cancelled = Arguments.createMap();
@@ -558,6 +606,7 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
         return;
       }
 
+      cancelSpeechRecognitionInternal();
       cancelNativeFloatingSession(false);
       stopInternal();
 
@@ -599,6 +648,7 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
         return;
       }
 
+      cancelSpeechRecognitionInternal();
       stopInternal();
 
       InternalAudioCaptureService.CaptureTrack track =
@@ -703,6 +753,7 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
   }
 
   private void beginNativeFloatingSession() {
+    cancelSpeechRecognitionInternal();
     cancelNativeFloatingSession(false);
     final int seq = floatingSessionSeq.incrementAndGet();
 
@@ -1425,14 +1476,467 @@ public class AudioRecognizerModule extends ReactContextBaseJavaModule {
     }
   }
 
+  private boolean isRecognitionServiceAvailableInternal() {
+    if (SpeechRecognizer.isRecognitionAvailable(reactContext)) return true;
+    PackageManager pm = reactContext.getPackageManager();
+    if (pm == null) return false;
+    List<ResolveInfo> services = pm.queryIntentServices(
+      new Intent(RecognitionService.SERVICE_INTERFACE),
+      0
+    );
+    return services != null && !services.isEmpty();
+  }
+
+  private void cancelSpeechRecognitionInternal() {
+    speechSessionSeq.incrementAndGet();
+    speechListening = false;
+    lastSpeechPartialText = "";
+    bestSpeechPartialText = "";
+    mainHandler.post(() -> {
+      cancelSpeechStopTimeout();
+      lastSpeechPartialCandidates.clear();
+      bestSpeechPartialCandidates.clear();
+      destroySpeechRecognizerInternal();
+    });
+  }
+
+  private String pickBestFallbackPartialText() {
+    String last = lastSpeechPartialText != null ? lastSpeechPartialText.trim() : "";
+    String best = bestSpeechPartialText != null ? bestSpeechPartialText.trim() : "";
+    if (last.length() >= 2) return last;
+    if (best.length() >= 2) return best;
+    return last.length() >= best.length() ? last : best;
+  }
+
+  private List<String> pickBestFallbackPartialCandidates(String chosenText) {
+    List<String> out = new ArrayList<>();
+    String last = lastSpeechPartialText != null ? lastSpeechPartialText.trim() : "";
+    List<String> primary = (last.length() >= 2) ? lastSpeechPartialCandidates : bestSpeechPartialCandidates;
+    for (String item : primary) {
+      if (item != null && !item.trim().isEmpty() && !out.contains(item.trim())) {
+        out.add(item.trim());
+      }
+    }
+    if (chosenText != null && !chosenText.isEmpty() && !out.contains(chosenText)) {
+      out.add(0, chosenText);
+    }
+    return out;
+  }
+
+  @ReactMethod
+  public void checkSpeechRecognitionAvailable(Promise promise) {
+    try {
+      boolean serviceAvailable = isRecognitionServiceAvailableInternal();
+      PackageManager pm = reactContext.getPackageManager();
+      int serviceCount = 0;
+      boolean activityAvailable = false;
+      if (pm != null) {
+        List<ResolveInfo> services = pm.queryIntentServices(
+          new Intent(RecognitionService.SERVICE_INTERFACE),
+          0
+        );
+        if (services != null) {
+          serviceCount = services.size();
+        }
+        List<ResolveInfo> activities = pm.queryIntentActivities(
+          new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH),
+          0
+        );
+        activityAvailable = activities != null && !activities.isEmpty();
+      }
+      boolean hasPermission = ContextCompat.checkSelfPermission(
+        reactContext,
+        Manifest.permission.RECORD_AUDIO
+      ) == PackageManager.PERMISSION_GRANTED;
+
+      WritableMap map = Arguments.createMap();
+      map.putBoolean("available", serviceAvailable);
+      map.putBoolean("activityFallback", activityAvailable);
+      map.putInt("serviceCount", serviceCount);
+      map.putBoolean("hasPermission", hasPermission);
+      promise.resolve(map);
+    } catch (Exception err) {
+      promise.reject("E_SPEECH_CHECK", err.getMessage(), err);
+    }
+  }
+
+  @ReactMethod
+  public void startSpeechRecognition(@Nullable String locale, Promise promise) {
+    int perm = ContextCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO);
+    if (perm != PackageManager.PERMISSION_GRANTED) {
+      promise.reject("E_PERMISSION", "未获得录音权限，请在系统设置中开启录音权限后重试");
+      return;
+    }
+
+    // Release raw AudioRecord first if active so SpeechRecognizer has exclusive mic access
+    if (isRecording) {
+      cancelNativeFloatingSession(false);
+      stopInternal();
+    }
+
+    final String targetLocale = (locale != null && !locale.trim().isEmpty()) ? locale.trim() : "zh-CN";
+    final int seq = speechSessionSeq.incrementAndGet();
+
+    mainHandler.post(() -> {
+      try {
+        if (seq != speechSessionSeq.get()) {
+          promise.reject("E_CANCELLED", "语音识词已取消");
+          return;
+        }
+        if (!isRecognitionServiceAvailableInternal()) {
+          promise.reject("E_SPEECH_UNAVAILABLE", "当前系统未安装可用的语音识别服务");
+          return;
+        }
+
+        destroySpeechRecognizerInternal();
+        lastSpeechPartialText = "";
+        bestSpeechPartialText = "";
+        lastSpeechPartialCandidates.clear();
+        bestSpeechPartialCandidates.clear();
+        lastSpeechRmsEmitMs = 0L;
+
+        SpeechRecognizer recognizer = SpeechRecognizer.createSpeechRecognizer(reactContext);
+        speechRecognizer = recognizer;
+        speechListening = true;
+
+        recognizer.setRecognitionListener(new RecognitionListener() {
+          @Override
+          public void onReadyForSpeech(Bundle params) {
+            if (seq != speechSessionSeq.get()) return;
+            emitSpeechEvent("ready", "", null, 0.0, 0, "");
+          }
+
+          @Override
+          public void onBeginningOfSpeech() {
+            if (seq != speechSessionSeq.get()) return;
+            emitSpeechEvent("beginning", "", null, 0.0, 0, "");
+          }
+
+          @Override
+          public void onRmsChanged(float rmsdB) {
+            if (seq != speechSessionSeq.get() || !speechListening) return;
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastSpeechRmsEmitMs < 70L) return;
+            lastSpeechRmsEmitMs = now;
+            // Android SpeechRecognizer rmsdB typically spans -2dB..10dB
+            double normalized = Math.max(0.0, Math.min(1.0, (rmsdB + 2.0) / 12.0));
+            emitSpeechEvent("rms", "", null, normalized, 0, "");
+          }
+
+          @Override
+          public void onBufferReceived(byte[] buffer) {
+          }
+
+          @Override
+          public void onEndOfSpeech() {
+            if (seq != speechSessionSeq.get()) return;
+            String current = pickBestFallbackPartialText();
+            emitSpeechEvent("end", current, pickBestFallbackPartialCandidates(current), 0.0, 0, "");
+          }
+
+          @Override
+          public void onError(int error) {
+            if (seq != speechSessionSeq.get()) return;
+            cancelSpeechStopTimeout();
+            speechListening = false;
+            String fallbackText = pickBestFallbackPartialText();
+            List<String> fallbackCandidates = pickBestFallbackPartialCandidates(fallbackText);
+            destroySpeechRecognizerInternal();
+
+            if (
+              (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                && fallbackText.length() >= 2
+            ) {
+              emitSpeechEvent("result", fallbackText, fallbackCandidates, 0.0, 0, "");
+              return;
+            }
+            emitSpeechEvent("error", "", null, 0.0, error, mapSpeechErrorMessage(error));
+          }
+
+          @Override
+          public void onResults(Bundle results) {
+            if (seq != speechSessionSeq.get()) return;
+            cancelSpeechStopTimeout();
+            speechListening = false;
+            List<String> matches = extractSpeechMatches(results);
+            String fallbackText = pickBestFallbackPartialText();
+            if (matches.isEmpty() && fallbackText.length() >= 2) {
+              matches = pickBestFallbackPartialCandidates(fallbackText);
+            }
+            String best = matches.isEmpty() ? "" : matches.get(0);
+            destroySpeechRecognizerInternal();
+            if (best.isEmpty()) {
+              emitSpeechEvent("error", "", null, 0.0, SpeechRecognizer.ERROR_NO_MATCH, mapSpeechErrorMessage(SpeechRecognizer.ERROR_NO_MATCH));
+            } else {
+              emitSpeechEvent("result", best, matches, 0.0, 0, "");
+            }
+          }
+
+          @Override
+          public void onPartialResults(Bundle partialResults) {
+            if (seq != speechSessionSeq.get() || !speechListening) return;
+            List<String> matches = extractSpeechMatches(partialResults);
+            if (matches.isEmpty()) return;
+            String best = matches.get(0);
+            if (!best.isEmpty()) {
+              lastSpeechPartialText = best;
+              lastSpeechPartialCandidates.clear();
+              lastSpeechPartialCandidates.addAll(matches);
+              if (best.length() >= 2 && best.length() >= bestSpeechPartialText.length()) {
+                bestSpeechPartialText = best;
+                bestSpeechPartialCandidates.clear();
+                bestSpeechPartialCandidates.addAll(matches);
+              }
+              emitSpeechEvent("partial", best, matches, 0.0, 0, "");
+            }
+          }
+
+          @Override
+          public void onEvent(int eventType, Bundle params) {
+          }
+        });
+
+        Intent intent = buildSpeechIntent(targetLocale);
+        recognizer.startListening(intent);
+
+        WritableMap res = Arguments.createMap();
+        res.putBoolean("listening", true);
+        res.putString("locale", targetLocale);
+        promise.resolve(res);
+      } catch (Exception err) {
+        speechListening = false;
+        destroySpeechRecognizerInternal();
+        promise.reject("E_SPEECH_START", "启动语音识词失败：" + err.getMessage(), err);
+      }
+    });
+  }
+
+  @ReactMethod
+  public void stopSpeechRecognition(Promise promise) {
+    final int seq = speechSessionSeq.get();
+    mainHandler.post(() -> {
+      try {
+        if (speechRecognizer != null && speechListening) {
+          speechRecognizer.stopListening();
+          cancelSpeechStopTimeout();
+          speechStopTimeoutTask = () -> {
+            if (seq != speechSessionSeq.get() || !speechListening) return;
+            speechListening = false;
+            String fallbackText = pickBestFallbackPartialText();
+            List<String> fallbackCandidates = pickBestFallbackPartialCandidates(fallbackText);
+            destroySpeechRecognizerInternal();
+            if (fallbackText.length() >= 2) {
+              emitSpeechEvent("result", fallbackText, fallbackCandidates, 0.0, 0, "");
+            } else {
+              emitSpeechEvent(
+                "error",
+                "",
+                null,
+                0.0,
+                SpeechRecognizer.ERROR_NO_MATCH,
+                mapSpeechErrorMessage(SpeechRecognizer.ERROR_NO_MATCH)
+              );
+            }
+          };
+          mainHandler.postDelayed(speechStopTimeoutTask, 1400L);
+          promise.resolve(true);
+          return;
+        }
+        promise.resolve(false);
+      } catch (Exception err) {
+        speechListening = false;
+        destroySpeechRecognizerInternal();
+        promise.resolve(false);
+      }
+    });
+  }
+
+  @ReactMethod
+  public void cancelSpeechRecognition(Promise promise) {
+    cancelSpeechRecognitionInternal();
+    promise.resolve(true);
+  }
+
+  @ReactMethod
+  public void launchSpeechRecognitionActivity(@Nullable String locale, Promise promise) {
+    int perm = ContextCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO);
+    if (perm != PackageManager.PERMISSION_GRANTED) {
+      promise.reject("E_PERMISSION", "未获得录音权限，请在系统设置中开启录音权限后重试");
+      return;
+    }
+
+    Activity activity = getCurrentActivity();
+    if (activity == null) {
+      promise.reject("E_NO_ACTIVITY", "当前界面不可用，请返回前台后重试");
+      return;
+    }
+
+    final String targetLocale = (locale != null && !locale.trim().isEmpty()) ? locale.trim() : "zh-CN";
+    Intent intent = buildSpeechIntent(targetLocale);
+    intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "请唱出或念出几句歌词…");
+
+    PackageManager pm = reactContext.getPackageManager();
+    if (pm == null || intent.resolveActivity(pm) == null) {
+      promise.reject("E_SPEECH_UNAVAILABLE", "当前系统未安装可用的语音识别组件");
+      return;
+    }
+
+    synchronized (speechActivityLock) {
+      if (pendingSpeechActivityPromise != null) {
+        pendingSpeechActivityPromise.reject("E_CANCELLED", "已发起新的语音识词请求");
+      }
+      pendingSpeechActivityPromise = promise;
+    }
+
+    try {
+      activity.startActivityForResult(intent, REQUEST_SPEECH_ACTIVITY);
+    } catch (Exception err) {
+      rejectPendingSpeechActivity("E_SPEECH_ACTIVITY", "无法唤起系统语音识词：" + err.getMessage(), err);
+    }
+  }
+
+  private Intent buildSpeechIntent(String locale) {
+    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale);
+    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+    intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+    intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, reactContext.getPackageName());
+    intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L);
+    intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L);
+    intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4500L);
+    return intent;
+  }
+
+  private List<String> extractSpeechMatches(@Nullable Bundle bundle) {
+    List<String> list = new ArrayList<>();
+    if (bundle == null) return list;
+    ArrayList<String> raw = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+    if (raw == null) return list;
+    for (String item : raw) {
+      if (item == null) continue;
+      String trimmed = item.trim();
+      if (!trimmed.isEmpty() && !list.contains(trimmed)) {
+        list.add(trimmed);
+      }
+    }
+    return list;
+  }
+
+  private String mapSpeechErrorMessage(int errorCode) {
+    switch (errorCode) {
+      case SpeechRecognizer.ERROR_AUDIO:
+        return "麦克风音频采集异常，请重试";
+      case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+        return "缺少录音权限，请在系统设置中允许录音";
+      case SpeechRecognizer.ERROR_NETWORK:
+      case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+        return "系统语音服务网络连接异常，可检查网络或直接输入半句歌词";
+      case SpeechRecognizer.ERROR_NO_MATCH:
+        return "没有听清歌词，请清晰唱出或念出 5~10 个字的歌词再试";
+      case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+        return "系统语音识别正忙，请稍候一秒再试";
+      case SpeechRecognizer.ERROR_SERVER:
+        return "系统语音识别服务暂不可用，可直接输入半句歌词搜索";
+      case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+        return "未检测到人声输入，请靠近麦克风唱出或念出歌词";
+      case SpeechRecognizer.ERROR_CLIENT:
+      default:
+        return "系统语音识别未能启动，请检查系统语音服务或直接输入半句歌词";
+    }
+  }
+
+  private void cancelSpeechStopTimeout() {
+    if (speechStopTimeoutTask != null) {
+      mainHandler.removeCallbacks(speechStopTimeoutTask);
+      speechStopTimeoutTask = null;
+    }
+  }
+
+  private void destroySpeechRecognizerInternal() {
+    SpeechRecognizer r = speechRecognizer;
+    speechRecognizer = null;
+    if (r != null) {
+      try {
+        r.cancel();
+      } catch (Exception ignored) {
+      }
+      try {
+        r.destroy();
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  private void resolvePendingSpeechActivity(WritableMap map) {
+    Promise p;
+    synchronized (speechActivityLock) {
+      p = pendingSpeechActivityPromise;
+      pendingSpeechActivityPromise = null;
+    }
+    if (p != null) {
+      p.resolve(map);
+    }
+  }
+
+  private void rejectPendingSpeechActivity(String code, String message, Throwable err) {
+    Promise p;
+    synchronized (speechActivityLock) {
+      p = pendingSpeechActivityPromise;
+      pendingSpeechActivityPromise = null;
+    }
+    if (p != null) {
+      if (err != null) p.reject(code, message, err);
+      else p.reject(code, message);
+    }
+  }
+
+  private void emitSpeechEvent(
+    String type,
+    String text,
+    @Nullable List<String> candidates,
+    double level,
+    int code,
+    String message
+  ) {
+    if (!reactContext.hasActiveReactInstance()) return;
+    try {
+      WritableMap params = Arguments.createMap();
+      params.putString("type", type);
+      params.putString("text", text != null ? text : "");
+      WritableArray arr = Arguments.createArray();
+      if (candidates != null) {
+        for (String c : candidates) {
+          if (c != null && !c.isEmpty()) arr.pushString(c);
+        }
+      }
+      params.putArray("candidates", arr);
+      params.putDouble("level", level);
+      params.putInt("code", code);
+      params.putString("message", message != null ? message : "");
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
+        .emit(EVENT_SPEECH, params);
+    } catch (Exception ignored) {
+    }
+  }
+
   @Override
   public void invalidate() {
     super.invalidate();
+    speechSessionSeq.incrementAndGet();
+    speechListening = false;
+    mainHandler.post(() -> {
+      cancelSpeechStopTimeout();
+      destroySpeechRecognizerInternal();
+    });
     cancelNativeFloatingSession(false);
     stopInternal();
     floatingOverlay.hide();
     InternalAudioCaptureService.setSessionListener(null);
     reactContext.removeActivityEventListener(activityEventListener);
     rejectPendingProjection("E_INVALIDATED", "模块已重载", null);
+    rejectPendingSpeechActivity("E_INVALIDATED", "模块已重载", null);
   }
 }

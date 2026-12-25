@@ -16,7 +16,8 @@ import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import { useFlowColors } from '@/theme/flow'
 import { getListMusics, overwriteListMusics } from '@/core/list'
-import { toast } from '@/utils/tools'
+import { saveListPosition } from '@/utils/data'
+import { confirmDialog, toast } from '@/utils/tools'
 import {
   clampIndex,
   computeTargetIndex,
@@ -130,9 +131,10 @@ export interface MusicReorderViewProps {
   listId: string
   focusMusicId?: string | null
   onClose: () => void
+  onSaved?: () => void
 }
 
-export default memo(({ listId, focusMusicId, onClose }: MusicReorderViewProps) => {
+export default memo(({ listId, focusMusicId, onClose, onSaved }: MusicReorderViewProps) => {
   const c = useFlowColors()
   const flatListRef = useRef<FlatList<LX.Music.MusicInfo>>(null)
   const listContainerRef = useRef<View>(null)
@@ -215,14 +217,28 @@ export default memo(({ listId, focusMusicId, onClose }: MusicReorderViewProps) =
     }
   }, [measureContainer, stopAutoScroll])
 
+  const handleCancel = useCallback(() => {
+    if (saving) return
+    if (!hasOrderChanged(originalRef.current, itemsRef.current)) {
+      onClose()
+      return
+    }
+    void confirmDialog({
+      message: '排序尚未保存，确定放弃本次调整吗？',
+      confirmButtonText: '放弃',
+    }).then((confirmed) => {
+      if (confirmed) onClose()
+    })
+  }, [onClose, saving])
+
   useEffect(() => {
     const onBack = () => {
-      onClose()
+      handleCancel()
       return true
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', onBack)
     return () => sub.remove()
-  }, [onClose])
+  }, [handleCancel])
 
   const handleContainerLayout = useCallback(
     (e: LayoutChangeEvent) => {
@@ -375,7 +391,6 @@ export default memo(({ listId, focusMusicId, onClose }: MusicReorderViewProps) =
     itemsRef.current = next
     setItems(next)
     setHighlightId(target.id)
-    flatListRef.current?.scrollToOffset({ offset: 0, animated: true })
     toast(`已将《${target.name}》置顶`)
   }, [])
 
@@ -391,15 +406,17 @@ export default memo(({ listId, focusMusicId, onClose }: MusicReorderViewProps) =
     }
     setSaving(true)
     try {
+      await saveListPosition(listId, 0)
       await overwriteListMusics(listId, [...itemsRef.current])
       toast('歌单排序已保存')
+      onSaved?.()
       onClose()
     } catch (err: any) {
       toast(err?.message || '保存排序失败，请重试')
     } finally {
       setSaving(false)
     }
-  }, [listId, onClose, saving])
+  }, [listId, onClose, onSaved, saving])
 
   const dirty = hasOrderChanged(originalRef.current, items)
   const draggingItem = draggingId ? draggingItemRef.current : null
@@ -412,7 +429,7 @@ export default memo(({ listId, focusMusicId, onClose }: MusicReorderViewProps) =
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="取消排序"
-          onPress={onClose}
+          onPress={handleCancel}
           hitSlop={HIT_SLOP}
           style={styles.headerBtn}
         >
@@ -489,6 +506,11 @@ export default memo(({ listId, focusMusicId, onClose }: MusicReorderViewProps) =
               offset: REORDER_ROW_HEIGHT * index,
               index,
             })}
+            onScrollToIndexFailed={({ index }) => {
+              const offset = Math.max(0, index * REORDER_ROW_HEIGHT)
+              scrollOffsetRef.current = offset
+              flatListRef.current?.scrollToOffset({ offset, animated: false })
+            }}
             extraData={{ draggingId, highlightId }}
             renderItem={({ item, index }) => (
               <ReorderRow
