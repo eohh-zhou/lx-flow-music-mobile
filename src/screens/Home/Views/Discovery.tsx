@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
 import { Icon } from '@/components/common/Icon'
@@ -23,6 +24,9 @@ import {
 } from '@/core/recommendation/store'
 import { generateLxRecommendations } from '@/core/recommendation/service'
 import type { RankedRecommendation } from '@/core/recommendation/algorithm'
+import { getListeningStats, onListeningStats } from '@/core/player/listeningStats'
+import { buildMobileAnnualReport, getAvailableAnnualYears } from '@/core/player/annualReport'
+import AnnualReportModal from './ListeningArchive/AnnualReportModal'
 
 export default () => {
   const c = useFlowColors()
@@ -32,6 +36,23 @@ export default () => {
   const [recentTracks, setRecentTracks] = useState<LX.Music.MusicInfoOnline[]>([])
   const [recPreview, setRecPreview] = useState<RankedRecommendation[]>(() => getPreviewRecommendations(5))
   const [generating, setGenerating] = useState(false)
+  const [statsTick, setStatsTick] = useState(0)
+  const [annualVisible, setAnnualVisible] = useState(false)
+
+  const annualPreview = useMemo(() => {
+    const ledger = getListeningStats()
+    const years = getAvailableAnnualYears(ledger)
+    const year = years[0] || String(new Date().getFullYear())
+    const report = buildMobileAnnualReport(ledger, year)
+    return {
+      year,
+      years,
+      hasData: report.hasData,
+      minutes: report.totalMinutes,
+      activeDays: report.activeDays,
+      personalityTitle: report.personality.title,
+    }
+  }, [statsTick])
 
   const loadRecent = useCallback(() => {
     void getPlayHistory()
@@ -58,10 +79,12 @@ export default () => {
     const offRec = onRecommendationChange(() => {
       setRecPreview(getPreviewRecommendations(5))
     })
+    const offStats = onListeningStats(() => setStatsTick((t) => t + 1))
     const onHistory = () => loadRecent()
     global.app_event.on('playHistoryUpdated', onHistory)
     return () => {
       offRec()
+      offStats()
       global.app_event.off('playHistoryUpdated', onHistory)
     }
   }, [loadRecent])
@@ -100,6 +123,7 @@ export default () => {
   }
 
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.page}>
       <View style={styles.intro}>
         <Text size={23} color={c.text} style={styles.title}>
@@ -130,6 +154,58 @@ export default () => {
           </TouchableOpacity>
         ))}
       </View>
+
+      {/* 年度听歌报告沉浸入口卡片 */}
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`${annualPreview.year} 年度听歌报告`}
+        activeOpacity={0.88}
+        onPress={() => setAnnualVisible(true)}
+        style={styles.annualBanner}
+      >
+        <Svg width="100%" height="100%" viewBox="0 0 360 88" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+          <Defs>
+            <LinearGradient id="discAnnualGrad" x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0" stopColor="#7C4DFF" />
+              <Stop offset="0.52" stopColor="#D946A6" />
+              <Stop offset="1" stopColor="#FB923C" />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="360" height="88" rx="18" fill="url(#discAnnualGrad)" />
+          <Circle cx="318" cy="14" r="46" fill="#FFFFFF" opacity="0.16" />
+          <Circle cx="52" cy="84" r="38" fill="#FDE68A" opacity="0.18" />
+        </Svg>
+        <View style={styles.annualBannerBody}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={styles.annualBadgeRow}>
+              <View style={styles.annualBadgePill}>
+                <Text size={10} color="#FFFFFF" style={{ fontWeight: '800', letterSpacing: 0.8 }}>
+                  ✦ {annualPreview.year} 年度报告
+                </Text>
+              </View>
+              {annualPreview.hasData ? (
+                <Text size={10} color="rgba(255,255,255,0.9)" numberOfLines={1} style={{ fontWeight: '600' }}>
+                  {annualPreview.personalityTitle}
+                </Text>
+              ) : null}
+            </View>
+            <Text size={16} color="#FFFFFF" style={{ fontWeight: '800', marginTop: 4 }} numberOfLines={1}>
+              把 {annualPreview.year} 年的声音装订成册
+            </Text>
+            <Text size={11} color="rgba(255,255,255,0.88)" numberOfLines={1} style={{ marginTop: 2 }}>
+              {annualPreview.hasData
+                ? `今年听歌 ${annualPreview.minutes} 分钟 · 陪伴 ${annualPreview.activeDays} 天 · 点击沉浸回顾`
+                : '12 页动态画卷 · 年度歌曲 BGM · 一键生成音乐人格海报'}
+            </Text>
+          </View>
+          <View style={styles.annualGoPill}>
+            <Text size={12} color="#6D28D9" style={{ fontWeight: '800' }}>
+              开启
+            </Text>
+            <Icon name="chevron-right" rawSize={13} color="#6D28D9" />
+          </View>
+        </View>
+      </TouchableOpacity>
 
       {/* 继续收听（横向真实听歌记录） */}
       {recentTracks.length > 0 ? (
@@ -368,6 +444,12 @@ export default () => {
         ))}
       </View>
     </ScrollView>
+    <AnnualReportModal
+      visible={annualVisible}
+      initialYear={annualPreview.year}
+      onClose={() => setAnnualVisible(false)}
+    />
+    </View>
   )
 }
 
@@ -389,6 +471,41 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  annualBanner: {
+    marginHorizontal: 20,
+    marginTop: 8,
+    marginBottom: 4,
+    borderRadius: 18,
+    overflow: 'hidden',
+    minHeight: 84,
+  },
+  annualBannerBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+  },
+  annualBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  annualBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  annualGoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
   },
   sectionHeading: {
     marginHorizontal: 20,

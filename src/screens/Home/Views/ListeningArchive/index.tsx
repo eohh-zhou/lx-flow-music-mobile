@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
-import Svg, { Rect, Text as SvgText } from 'react-native-svg'
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import Text from '@/components/common/Text'
 import { SvgIcon } from '@/components/common/SvgIcon'
 import { Icon } from '@/components/common/Icon'
@@ -12,7 +12,9 @@ import {
   formatDurationBrief,
   type ArchivePeriod,
 } from '@/core/player/listeningArchive'
+import { getAvailableAnnualYears } from '@/core/player/annualReport'
 import ShareCardModal from './ShareCardModal'
+import AnnualReportModal from './AnnualReportModal'
 
 const PERIODS: Array<{ id: ArchivePeriod; label: string }> = [
   { id: 'week', label: '近 7 天' },
@@ -25,10 +27,20 @@ export default memo(() => {
   const [period, setPeriod] = useState<ArchivePeriod>('month')
   const [tick, setTick] = useState(0)
   const [shareVisible, setShareVisible] = useState(false)
+  const [annualVisible, setAnnualVisible] = useState(false)
+  const [annualYear, setAnnualYear] = useState(() => String(new Date().getFullYear()))
 
   useEffect(() => onListeningStats(() => setTick((t) => t + 1)), [])
 
-  const summary = useMemo(() => buildListeningArchive(getListeningStats(), period), [period, tick])
+  const ledger = useMemo(() => getListeningStats(), [tick])
+  const availableYears = useMemo(() => getAvailableAnnualYears(ledger), [ledger])
+  useEffect(() => {
+    if (availableYears.length && !availableYears.includes(annualYear)) {
+      setAnnualYear(availableYears[0])
+    }
+  }, [availableYears, annualYear])
+
+  const summary = useMemo(() => buildListeningArchive(ledger, period), [ledger, period])
   const maxSeconds = Math.max(1, ...summary.series.map((p) => p.seconds))
 
   const jumpSearch = (keyword: string) => {
@@ -70,6 +82,69 @@ export default memo(() => {
               分享海报
             </Text>
           </TouchableOpacity>
+        </View>
+
+        {/* 年度听歌报告沉浸入口卡片（支持切换年份） */}
+        <View style={styles.annualCard}>
+          <Svg width="100%" height="100%" viewBox="0 0 360 122" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+            <Defs>
+              <LinearGradient id="archiveAnnualGrad" x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0" stopColor="#6E44FF" />
+                <Stop offset="0.54" stopColor="#C845B5" />
+                <Stop offset="1" stopColor="#FA8C43" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="360" height="122" rx="20" fill="url(#archiveAnnualGrad)" />
+            <Circle cx="322" cy="18" r="52" fill="#FFFFFF" opacity="0.14" />
+            <Circle cx="36" cy="112" r="42" fill="#FDE68A" opacity="0.16" />
+          </Svg>
+          <View style={styles.annualTopRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text size={10} color="rgba(255,255,255,0.9)" style={{ fontWeight: '800', letterSpacing: 1 }}>
+                ✦ {annualYear} ANNUAL MUSIC REPORT
+              </Text>
+              <Text size={18} color="#FFFFFF" style={{ fontWeight: '900', marginTop: 3 }}>
+                {annualYear} 年度听歌报告已生成
+              </Text>
+              <Text size={11} color="rgba(255,255,255,0.88)" style={{ marginTop: 2 }}>
+                12 页动态画卷 · 四季手账 · 音乐人格卡
+              </Text>
+            </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`开启 ${annualYear} 年度听歌报告`}
+              activeOpacity={0.86}
+              onPress={() => setAnnualVisible(true)}
+              style={styles.annualOpenBtn}
+            >
+              <Text size={12} color="#6D28D9" style={{ fontWeight: '800' }}>
+                开启报告
+              </Text>
+              <Icon name="chevron-right" rawSize={13} color="#6D28D9" />
+            </TouchableOpacity>
+          </View>
+          {availableYears.length > 0 ? (
+            <View style={styles.yearChipRow}>
+              {availableYears.map((yr) => {
+                const active = yr === annualYear
+                return (
+                  <TouchableOpacity
+                    key={yr}
+                    activeOpacity={0.8}
+                    onPress={() => setAnnualYear(yr)}
+                    style={[
+                      styles.yearChip,
+                      active && styles.yearChipActive,
+                    ]}
+                  >
+                    <Text size={11} color={active ? '#6D28D9' : '#FFFFFF'} style={{ fontWeight: '700' }}>
+                      {yr} 年
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+          ) : null}
         </View>
 
         {/* 核心指标 Hero 卡片 */}
@@ -244,6 +319,11 @@ export default memo(() => {
       </ScrollView>
 
       <ShareCardModal visible={shareVisible} summary={summary} onClose={() => setShareVisible(false)} />
+      <AnnualReportModal
+        visible={annualVisible}
+        initialYear={annualYear}
+        onClose={() => setAnnualVisible(false)}
+      />
     </View>
   )
 })
@@ -283,6 +363,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  annualCard: {
+    borderRadius: 20,
+    overflow: 'hidden',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  annualTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  annualOpenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 13,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+  },
+  yearChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  yearChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  yearChipActive: {
+    backgroundColor: '#FFFFFF',
   },
   heroCard: {
     borderRadius: 20,
